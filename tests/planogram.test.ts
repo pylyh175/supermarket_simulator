@@ -120,13 +120,13 @@ describe("computeFacings", () => {
   });
 
   it("stocks front to back", () => {
-    expect(computeFacings(["milo-400g"], FACE_USABLE_M)[0].depth).toBe(3);
+    expect(computeFacings(["koko-malt-400g"], FACE_USABLE_M)[0].depth).toBe(3);
     expect(computeFacings(["kopi-3in1"], FACE_USABLE_M)[0].depth).toBe(6);
   });
 
   it("stops cleanly when the SKU list is exhausted", () => {
-    const facings = computeFacings(["milo-400g"], FACE_USABLE_M);
-    expect(facings.map((f) => f.skuId)).toEqual(["milo-400g"]);
+    const facings = computeFacings(["koko-malt-400g"], FACE_USABLE_M);
+    expect(facings.map((f) => f.skuId)).toEqual(["koko-malt-400g"]);
   });
 
   it("drops a facing that would overflow the face instead of overflowing", () => {

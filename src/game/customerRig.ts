@@ -1,4 +1,5 @@
-// Procedural low-poly customer rig: legs, torso, head with eyes, shoulder-
+// Procedural low-poly customer rig: legs, torso, a slightly large head with
+// eyes, blush and a mouth that shows the mood, shoulder-
 // pivoted arms with hand anchors, headwear, and the things customers carry
 // (red shopping basket, plastic bag, own tote, a note / phone / card in hand).
 //
@@ -7,10 +8,13 @@
 // Geometries and materials are cached and shared between rigs — never
 // dispose them per customer.
 import * as THREE from "three";
+import { blobShadow } from "../three/blobShadow";
 
 export type Headwear = "none" | "songkok" | "tudung" | "cap" | "bun" | "long";
 export type HandProp = "note" | "phone" | "card" | null;
 export type Carry = "basket" | "bag-plastic" | "bag-own" | null;
+/** Face expression: a smile, a small "o" while thinking, a wavy puzzled mouth. */
+export type Mood = "happy" | "thinking" | "puzzled";
 
 export interface Look {
   shirt: string;
@@ -21,13 +25,18 @@ export interface Look {
   headwearColor: string;
   /** Uniform height scale. */
   height: number;
+  /** Extra head scale on top of `height` (children have larger heads). */
+  headScale?: number;
   /** Long top that covers the hips (baju kurung / kurta). */
   longTop?: boolean;
   /** Reusable tote colour when this customer brings their own bag. */
   tote: string;
 }
 
-/** Eight looks — variety in build, clothing and headwear, no caricature. */
+/**
+ * Eleven looks — variety in age, build, clothing and headwear, no
+ * caricature. Order matters: customers/generate.ts picks names per index.
+ */
 export const LOOKS: readonly Look[] = [
   { shirt: "#2f7f7a", pants: "#3b3b3b", skin: "#8d5a3b", hair: "#1d1712", headwear: "songkok", headwearColor: "#151515", height: 1.0, tote: "#6d8f3a" },
   { shirt: "#d36b8f", pants: "#d36b8f", skin: "#a9714b", hair: "#1d1712", headwear: "tudung", headwearColor: "#e9d8b4", height: 0.94, longTop: true, tote: "#3a6f9f" },
@@ -37,6 +46,11 @@ export const LOOKS: readonly Look[] = [
   { shirt: "#c0392b", pants: "#7f8c8d", skin: "#c69a6d", hair: "#2a2017", headwear: "cap", headwearColor: "#1e3a5f", height: 1.02, tote: "#2e7d32" },
   { shirt: "#5b6abf", pants: "#2b2b2b", skin: "#c08a5e", hair: "#1d1712", headwear: "tudung", headwearColor: "#2b4a7a", height: 0.96, tote: "#f2c230" },
   { shirt: "#8e44ad", pants: "#8e44ad", skin: "#6e4a2c", hair: "#111111", headwear: "long", headwearColor: "#111111", height: 0.95, longTop: true, tote: "#e67e22" },
+  // Older shoppers: grey hair, a little shorter.
+  { shirt: "#9bb7d4", pants: "#5d5d5d", skin: "#b88a62", hair: "#c9c9c9", headwear: "none", headwearColor: "#c9c9c9", height: 0.93, tote: "#6d8f3a" },
+  { shirt: "#e6b8a2", pants: "#e6b8a2", skin: "#c9a07a", hair: "#d6d6d6", headwear: "bun", headwearColor: "#d6d6d6", height: 0.88, longTop: true, tote: "#8a5a2e" },
+  // A child on an errand.
+  { shirt: "#ffd166", pants: "#2f6fb0", skin: "#a77950", hair: "#1d1712", headwear: "cap", headwearColor: "#e8799a", height: 0.74, headScale: 1.2, tote: "#5a9a4a" },
 ];
 
 // Body proportions (metres, before the look's height scale).
@@ -47,7 +61,7 @@ const TORSO_Y = 1.12;
 const TORSO_R = 0.165;
 const TORSO_LEN = 0.3;
 const HEAD_Y = 1.56;
-const HEAD_R = 0.11;
+const HEAD_R = 0.125;
 const SHOULDER_Y = 1.37;
 const SHOULDER_X = 0.215;
 const ARM_LEN = 0.58;
@@ -94,6 +108,8 @@ export interface Rig {
   handL: THREE.Group;
   handR: THREE.Group;
   props: Record<Exclude<HandProp, null>, THREE.Object3D>;
+  /** One mouth mesh per mood; exactly one is visible. */
+  mouths: Record<Mood, THREE.Object3D>;
   carries: Record<Exclude<Carry, null>, THREE.Object3D>;
   /** Height scale applied to the root. */
   scale: number;
@@ -138,9 +154,12 @@ function buildHeadwear(look: Look): THREE.Object3D | null {
     }
     case "tudung": {
       const g = new THREE.Group();
-      const hood = mesh(geo("tudung-hood", () => new THREE.SphereGeometry(HEAD_R * 1.18, 12, 10)), look.headwearColor);
-      hood.scale.set(1, 1.08, 1.02);
-      hood.position.set(0, 0.005, -0.012);
+      // A larger sphere set back from the skull: the two meet in a circle
+      // 0.6 R in front of the head's centre, so the face shows through as an
+      // oval and the cloth covers the hair, ears and the back of the head.
+      const hood = mesh(geo("tudung-hood", () => new THREE.SphereGeometry(HEAD_R * 1.167, 14, 12)), look.headwearColor);
+      hood.scale.set(1, 1.05, 1);
+      hood.position.set(0, 0.004, -HEAD_R * 0.25);
       g.add(hood);
       const drape = mesh(geo("tudung-drape", () => new THREE.CylinderGeometry(HEAD_R * 0.9, 0.2, 0.2, 12, 1, true)), look.headwearColor);
       drape.position.y = -HEAD_R - 0.06;
@@ -316,19 +335,35 @@ export function buildRig(lookIndex: number): Rig {
   head.position.y = HEAD_Y;
   const skull = mesh(geo("head", () => new THREE.SphereGeometry(HEAD_R, 14, 10)), look.skin);
   head.add(skull);
-  const eye = geo("eye", () => new THREE.SphereGeometry(0.014, 6, 4));
-  for (const x of [-0.038, 0.038]) {
+  const eye = geo("eye", () => new THREE.SphereGeometry(0.019, 8, 6));
+  const shine = geo("eye-shine", () => new THREE.SphereGeometry(0.006, 6, 4));
+  const blush = geo("blush", () => new THREE.SphereGeometry(0.022, 8, 6));
+  for (const x of [-0.045, 0.045]) {
     const e = mesh(eye, "#1a1410");
-    e.position.set(x, 0.015, HEAD_R * 0.92);
+    e.position.set(x, 0.012, HEAD_R * 0.9);
+    e.scale.set(1, 1.25, 0.6);
     head.add(e);
+    const s = mesh(shine, "#ffffff");
+    s.position.set(x - 0.006, 0.02, HEAD_R * 0.9 + 0.012);
+    head.add(s);
+    const b = mesh(blush, "#f08a9c");
+    b.position.set(x * 1.55, -0.022, HEAD_R * 0.8);
+    b.scale.set(1, 0.6, 0.35);
+    head.add(b);
   }
+  const mouths = buildMouths();
+  for (const m of Object.values(mouths)) head.add(m);
   const headwear = buildHeadwear(look);
   if (headwear) head.add(headwear);
+  head.scale.setScalar(look.headScale ?? 1);
   body.add(head);
 
   const left = buildArm(look, 1);
   const right = buildArm(look, -1);
   body.add(left.pivot, right.pivot);
+
+  // Soft shadow on the floor (outside `body`, so it stays put while walking).
+  root.add(blobShadow(0.42, 0.34));
 
   const props = buildHandProps();
   right.hand.add(props.note, props.phone, props.card);
@@ -355,9 +390,29 @@ export function buildRig(lookIndex: number): Rig {
     handL: left.hand,
     handR: right.hand,
     props,
+    mouths,
     carries,
     scale: look.height,
   };
+}
+
+function buildMouths(): Record<Mood, THREE.Object3D> {
+  const z = HEAD_R * 0.93;
+  const happy = mesh(geo("mouth-happy", () => new THREE.TorusGeometry(0.026, 0.006, 4, 10, Math.PI)), "#5a2a1e");
+  happy.rotation.z = Math.PI; // the arc's open side faces up: a smile
+  happy.position.set(0, -0.03, z);
+  const thinking = mesh(geo("mouth-o", () => new THREE.TorusGeometry(0.011, 0.005, 4, 10)), "#5a2a1e");
+  thinking.position.set(0.01, -0.045, z);
+  const puzzled = mesh(geo("mouth-flat", () => new THREE.BoxGeometry(0.04, 0.008, 0.008)), "#5a2a1e");
+  puzzled.rotation.z = 0.25;
+  puzzled.position.set(0, -0.045, z);
+  thinking.visible = false;
+  puzzled.visible = false;
+  return { happy, thinking, puzzled };
+}
+
+export function setMood(rig: Rig, mood: Mood): void {
+  for (const [key, obj] of Object.entries(rig.mouths)) obj.visible = key === mood;
 }
 
 export function setHandProp(rig: Rig, prop: HandProp): void {

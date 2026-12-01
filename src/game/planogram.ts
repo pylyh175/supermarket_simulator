@@ -159,7 +159,7 @@ export const RUN_DEPARTMENTS: Record<string, Department> = {
 export const DEPARTMENT_GROUPS: Record<Department, string[][]> = {
   drinks: [
     ["isotonic-1-5l", "mineral-1-5l", "sirap-ros-2l"],
-    ["soya-1l", "milo-400g", "kopi-3in1", "teh-tarik-3in1"],
+    ["soya-1l", "koko-malt-400g", "kopi-3in1", "teh-tarik-3in1"],
     ["mineral-1-5l", "isotonic-1-5l", "soya-1l"],
   ],
   snacks: [
@@ -168,8 +168,8 @@ export const DEPARTMENT_GROUPS: Record<Department, string[][]> = {
     ["roti-putih", "kaya-pandan", "keropok-ikan"],
   ],
   noodles: [
-    ["maggi-curry", "mi-ayam-5pk", "mee-hoon"],
-    ["mi-ayam-5pk", "maggi-curry"],
+    ["mi-kari-5pk", "mi-ayam-5pk", "mee-hoon"],
+    ["mi-ayam-5pk", "mi-kari-5pk"],
   ],
   canned: [
     ["sardin-425g", "susu-pekat", "sambal-bilis"],

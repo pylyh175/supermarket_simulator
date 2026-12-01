@@ -203,7 +203,7 @@ export function playPrinter(): void {
   }
 }
 
-/** DuitNow / e-wallet "payment received" chime. */
+/** QR / e-wallet "payment received" chime. */
 export function playQrSuccess(): void {
   playTone({ fromHz: 988, durationS: 0.16, peakGain: 0.045 });
   playTone({ fromHz: 1319, durationS: 0.3, peakGain: 0.045, delayS: 0.14 });

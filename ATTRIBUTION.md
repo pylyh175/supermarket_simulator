@@ -1,80 +1,49 @@
 # Asset Attribution
 
-_Last updated: 2026-11-18 (Phase 1, Task 4)_
+_Last updated: 2026-12-01 (M1 Look)_
 
-All third-party assets in this project are **free CC0** (Creative Commons Zero)
-— the preferred license for this project. No paid packs are used, and no file is
-shipped whose license could not be verified at download time.
+Every third-party file in this project is free to use and ships in the repo. No paid packs are used, and nothing is downloaded at runtime.
 
 ## Third-party assets shipped
 
-### Kenney — Furniture Kit (version 2.0)
-Licensed **CC0** (https://creativecommons.org/publicdomain/zero/1.0/).
-Author: **Kenney** (www.kenney.nl). Created 20-10-2018 per the kit's License.txt.
-Source page: https://kenney.nl/assets/furniture-kit
-Downloaded 2026-11-18 from kenney.nl via the site's own `download-link` endpoint
-(same signed URL a browser receives after clicking "Continue without
-donating…"; unauthenticated requests get `{"error":"forbidden"}`). Files are
-shipped **unmodified** at `public/assets/furniture-kit/` with the kit's
-`License.txt` included verbatim.
+| What | Where | Author | Licence |
+| --- | --- | --- | --- |
+| Checkout counter model `kitchenBar.glb` (Furniture Kit 2.0) | `public/assets/furniture-kit/` | Kenney, www.kenney.nl | CC0 1.0. `License.txt` is shipped beside it. |
+| Nunito variable font, Latin subset | `public/assets/fonts/nunito/nunito-latin-wght.woff2` | The Nunito Project Authors | SIL Open Font License 1.1. `OFL.txt` is shipped beside it. |
+| Seven icons from Phosphor Icons, "fill" weight (path data only) | `src/ui/icons.ts` | Phosphor Icons | MIT. The licence text is shipped at `public/assets/licenses/phosphor-icons-LICENSE.txt`. |
 
-| File (`public/assets/furniture-kit/`) | Used for |
-| --- | --- |
-| `kitchenBar.glb` | Checkout counter candidate (scaled to 0.95 m at load) |
-| `License.txt` | The kit's CC0 license text, unmodified |
+Sources and dates:
 
-Only these two files are shipped — the full pack (140 models) is not in the
-repo. Shelf/counter glTFs are loaded at runtime and **fall back to procedural
-primitives automatically** if missing or unloadable (see
-`src/three/assets.ts`), so the game boots with zero downloads as well.
+- Kenney Furniture Kit: https://kenney.nl/assets/furniture-kit, downloaded 2026-11-18. Shipped unmodified.
+- Nunito: the Fontsource build of the Google Fonts release (https://github.com/googlefonts/nunito), downloaded 2026-12-01. Shipped unmodified. The font is used for the DOM interface and for text painted on in-world labels and signs.
+- Phosphor Icons: https://github.com/phosphor-icons/core, downloaded 2026-12-01. Icons used: clock, users-three, mouse-simple, speaker-high, hourglass-medium, coins, eye.
 
-## Procedural assets (generated at runtime)
+## Made for this game (no third-party source)
 
-Everything below is **procedural — generated at runtime, no third-party
-assets**: box/cylinder/capsule/sphere/plane primitives with
-`MeshLambertMaterial` (`flatShading`) and `CanvasTexture` labels drawn on a
-2D canvas with system fonts only (no font files ship).
+Everything else is generated at runtime from code in this repo:
 
-- **Product packages** (~12 catalog items in `src/data/products.ts`): Milo
-  300 g tin (green/brown), Maggi Curry Noodles, Roti Canai Frozen (5pk),
-  Nasi Lemak Bungkus, Tens Egg tray, Kuih Bahulu, Full Cream Milk 1 L, Mee
-  Hoon 500 g, Telur Ayam 10pk, Kopi 3-in-1 (10pk), Bicarbonate of Soda 250 g,
-  Soap Bar — each with a Malaysian-style packaging label (brand, variant,
-  detail line, faux barcode seeded from the product id).
-- **Procedural shelf fallback** (tall ×1.6 m wide, low variant) and
-  **counter fallback** (cream base, wood top, dark kick plate).
-- **Signage**: `KEDAI RUNCIT` ("MINI MARKET · EST. 1987") behind the till;
-  `Grab` "PICK-UP POINT" (Grab green `#00aa5b`) at the pickup counter.
-- **Customers**: 3 deterministic capsule/low-poly figures (terracotta /
-  songkok / tudung variants).
+- **Store, shelves, till, props and customers**: box, cylinder, sphere and lathe primitives with flat-shaded materials.
+- **Pack labels, shelf tags, signs and till screens**: painted on 2D canvases (`src/three/packLabels.ts`, `src/game/railTags.ts`, `src/three/assets.ts`, `src/three/cashierScreens.ts`).
+- **Tenu the tapir**, the store mascot: inline SVG in `src/ui/mascot.ts`.
+- **Sounds**: synthesised with WebAudio (`src/audio/cues.ts`). No audio files ship.
 
-## Trademark note
+## Brands and marks
 
-"Milo", "Maggi" (Nestlé), and "Grab" (Grab Holdings) are trademarks of their
-respective owners. They appear here as nominative, parody-flavored packaging
-homages in a non-commercial "cozy" fan project; this project is not affiliated
-with, or endorsed by, any of these companies. Product colorways are
-"inspired-by" homages, not reproductions of official artwork.
+Every brand in the game is invented for it:
 
-## Assets evaluated but NOT shipped
+- The thirteen product brands follow the Malaysian "Cap ___" convention (Cap Tapir, Cap Beca, Cap Wau and so on; the full list is in `src/data/brands.ts`).
+- The rider service is "KancilGo" and the scan-to-pay scheme is "QR Bayar" (`src/data/store.ts`).
+- The green "HALAL" disc on packs is a generic drawing. It does not imitate the official JAKIM logo.
 
-- **Kenney — City Kit Commercial** (CC0, https://kenney.nl/assets/city-kit-commercial):
-  verified CC0 on the asset page but not downloaded — it is an exterior
-  building kit, irrelevant to the interior Phase 1 slice.
-- **Quaternius — furniture packs** (CC0, verified on quaternius.com): downloads
-  are hosted in Google Drive folders and are not scriptable from a build
-  environment; not used.
-- **KayKit (itch.io) / Sketchfab free section**: require manual/authenticated
-  download; unavailable at build time — not used.
-- No other third-party files of any kind are shipped.
+No real trademark is used by name. The invented names have not been checked against a trademark register; a test (`tests/brands.test.ts`) guards against the real marks the game used earlier coming back.
 
-## Guarantees & how to add assets
+## Assets evaluated but not shipped
 
-- CC0 preferred; CC-BY allowed only with an entry above (file, source URL,
-  license, author, modifications). Unclear license ⇒ do not ship the file;
-  use the procedural fallback instead. (Licensing is verified per file — the
-  shipped set above is CC0-verified.)
-- No paid packs. No runtime downloads from external hosts — everything ships in
-  the repo under `public/assets/`.
-- If a shipped file is ever replaced or removed, update this manifest in the
-  same change.
+- **Kenney — City Kit Commercial** (CC0): an exterior building kit, not needed for the interior.
+- **Quaternius furniture packs** (CC0) and **KayKit** packs: need a manual download, so they are not used. Fixtures stay procedural.
+
+## How to add an asset
+
+- Allowed licences: CC0, CC-BY, SIL OFL (fonts), MIT or ISC (icons). Anything else, or an unclear licence, does not ship.
+- Commit the file under `public/assets/` with its licence text, and add a row to the table above in the same change.
+- No runtime downloads from external hosts.

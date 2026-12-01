@@ -89,8 +89,9 @@ export const CHECKOUT_XS: readonly number[] = [TILL_X, TILL_X + CHECKOUT_PITCH_M
 /** kitchenBar GLB scaled to 0.95 m tall (storeLayout warns if the model differs). */
 export const COUNTER_W_M = 0.973;
 export const COUNTER_D_M = 0.475;
-const STAND_W_M = 0.62;
-const STAND_D_M = 0.52;
+/** POS stand footprint (the stand itself is built in three/cashierMeshes.ts). */
+export const STAND_W_M = 0.62;
+export const STAND_D_M = 0.52;
 /** POS stand centre, east of the counter centre (cashier's right). */
 export const STAND_OFFSET_X_M = COUNTER_W_M / 2 + 0.06 + STAND_W_M / 2;
 const STAND_OFFSET_Z_M = 0.12;
@@ -98,15 +99,15 @@ const STAND_OFFSET_Z_M = 0.12;
 /** Start of day: behind the till, facing the counter (yaw 0). */
 export const SPAWN = { x: TILL_X, z: TILL_Z + 1.2 } as const;
 
-/** Where E serves (cashier side of the player's counter). */
-export const TILL_ZONE: Aabb = { minX: TILL_X - 0.95, maxX: TILL_X + 0.95, minZ: TILL_Z + 0.5, maxZ: TILL_Z + 1.9 };
+/** Where the till can be worked: the cashier side of the player's counter and POS stand. */
+export const TILL_ZONE: Aabb = { minX: TILL_X - 0.95, maxX: TILL_X + 1.7, minZ: TILL_Z + 0.5, maxZ: TILL_Z + 1.9 };
 
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 
-/** Grab pick-up counter against the west wall, facing into the store (east). */
-export const GRAB = { x: -13.72, z: 5.0, rotY: Math.PI / 2 } as const;
+/** Rider pick-up counter against the west wall, facing into the store (east). */
+export const PICKUP = { x: -13.72, z: 5.0, rotY: Math.PI / 2 } as const;
 /** Bench against the west wall near the door, facing east (the model faces −Z). */
 export const BENCH = { x: -13.7, z: 7.6, rotY: -Math.PI / 2 } as const;
 /** Staff door slab on the back wall. */
@@ -131,7 +132,7 @@ export function solidFootprints(): Aabb[] {
   }
   for (const x of CHECKOUT_XS) out.push(box(x, TILL_Z, COUNTER_W_M, COUNTER_D_M));
   out.push(box(TILL_X + STAND_OFFSET_X_M, TILL_Z + STAND_OFFSET_Z_M, STAND_W_M, STAND_D_M));
-  out.push(box(GRAB.x, GRAB.z, 0.55, 1.35));
+  out.push(box(PICKUP.x, PICKUP.z, 0.55, 1.35));
   out.push(box(BENCH.x, BENCH.z, 0.6, 1.9));
   return out;
 }

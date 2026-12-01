@@ -11,7 +11,7 @@ import {
 } from "../src/register/session";
 
 const basket = [
-  { id: "milo", name: "Milo 300g", priceSen: 1890 },
+  { id: "koko", name: "Koko Malt 300g", priceSen: 1890 },
   { id: "tens", name: "Tens eggs", priceSen: 1345 },
 ];
 // 1890 + 1345 = 3235, already a multiple of 5 sen — no cash rounding.

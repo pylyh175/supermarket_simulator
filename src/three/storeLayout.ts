@@ -8,7 +8,7 @@
 //   z -6.9..-3.15 / -1.35..2.4   back / front gondola runs (7 + 2 wall runs)
 //   z ≈ 5.7   PASARAYA MESRA sign (hanging, double-sided)
 //   z = 7     3 checkout counters; the player's is the west one (TILL_X)
-//   z = +10   glass shopfront, door at the west end; Grab counter and bench
+//   z = +10   glass shopfront, door at the west end; pick-up counter and bench
 //             against the west wall beside it
 //
 // Nothing here is interactive — the till machine lives in cashierMachine.ts.
@@ -37,7 +37,7 @@ import {
   CHECKOUT_XS,
   COUNTER_W_M,
   GONDOLA_XS,
-  GRAB,
+  PICKUP,
   RUNS,
   STAFF_DOOR_X,
   STORE_WIDTH_M as GEOMETRY_WIDTH_M,
@@ -46,6 +46,8 @@ import {
   WALL_RUN_BACK_XS,
   solidFootprints,
 } from "../game/storeGeometry";
+import { RIDER_COLOR } from "../data/store";
+import { blobShadow } from "./blobShadow";
 import { buildRunMeshes } from "./gondola";
 
 // ---------------------------------------------------------------------------
@@ -72,20 +74,20 @@ const MAT_D_M = 0.42;
 const KEDAI_SIGN_HEIGHT_M = 0.995;        // matches the kedaiSign plane built in assets.ts
 const SIGN_ROD_RADIUS_M = 0.02;
 
-// Grab pick-up counter (top-right, against the north wall). Inert.
-const GRAB_BASE_W_M = 1.35;
-const GRAB_BASE_H_M = 0.78;
-const GRAB_BASE_D_M = 0.55;
-const GRAB_TOP_OVERHANG_M = 0.05;
-const GRAB_TOP_H_M = 0.06;
-const GRAB_STRIPE_W_M = 1.2;
-const GRAB_STRIPE_H_M = 0.14;
-const GRAB_STRIPE_D_M = 0.02;
-const GRAB_SIGN_Y = 2.15;
-const GRAB_PARCEL_SIZE_M = 0.34;
-const GRAB_PARCEL_X_M = -0.35;             // parcel on the left of the counter top
+// Rider pick-up counter (west wall, beside the entrance). Inert.
+const PICKUP_BASE_W_M = 1.35;
+const PICKUP_BASE_H_M = 0.78;
+const PICKUP_BASE_D_M = 0.55;
+const PICKUP_TOP_OVERHANG_M = 0.05;
+const PICKUP_TOP_H_M = 0.06;
+const PICKUP_STRIPE_W_M = 1.2;
+const PICKUP_STRIPE_H_M = 0.14;
+const PICKUP_STRIPE_D_M = 0.02;
+const PICKUP_SIGN_Y = 2.15;
+const PICKUP_PARCEL_SIZE_M = 0.34;
+const PICKUP_PARCEL_X_M = -0.35;             // parcel on the left of the counter top
 
-// Storeroom door (top-left, on the north wall). Inert.
+// Staff door (back wall). Inert.
 const DOOR_SLAB_W_M = 1.1;
 const DOOR_SLAB_H_M = 2.15;
 const DOOR_SLAB_D_M = 0.09;
@@ -102,7 +104,7 @@ const DOOR_STENCIL_W_M = 0.62;
 const DOOR_STENCIL_H_M = 0.17;
 const DOOR_STENCIL_Y_M = 1.68;
 
-// Break-area bench (bottom-left). Inert.
+// Bench (west wall, near the door). Inert.
 const BENCH_SEAT_W_M = 1.8;
 const BENCH_SEAT_H_M = 0.08;
 const BENCH_SEAT_D_M = 0.48;
@@ -127,7 +129,6 @@ const WOOD_COLOR = "#8a5a2e";
 const WOOD_DARK = "#5f3d1e";
 const COUNTER_CREAM = "#e8e2d6";
 const COUNTER_TOP = "#7a5a36";
-const GRAB_GREEN = "#00aa5b";
 const TILL_METAL = "#3a3630";
 const TILL_MAT = "#241f1a";
 const DOOR_WOOD = "#6b4a2c";
@@ -378,54 +379,54 @@ function buildKedaiSign(scene: THREE.Scene, bundle: AssetBundle): void {
 }
 
 // ---------------------------------------------------------------------------
-// Grab pick-up counter + sign (top-right). Inert.
+// Rider pick-up counter + sign (west wall, beside the entrance). Inert.
 // ---------------------------------------------------------------------------
 
-function buildGrabPickup(scene: THREE.Scene, bundle: AssetBundle, colliders: Aabb[]): void {
+function buildPickupCounter(scene: THREE.Scene, bundle: AssetBundle, colliders: Aabb[]): void {
   const base = new THREE.Group();
-  base.position.set(GRAB.x, 0, GRAB.z);
-  base.rotation.y = GRAB.rotY; // customer face (+Z in the model) turns to face east
+  base.position.set(PICKUP.x, 0, PICKUP.z);
+  base.rotation.y = PICKUP.rotY; // customer face (+Z in the model) turns to face east
 
   const add = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y, z);
     base.add(mesh);
   };
-  // Cream body, dark counter top, Grab-green stripe on the customer face.
-  add(GRAB_BASE_W_M, GRAB_BASE_H_M, GRAB_BASE_D_M, 0, GRAB_BASE_H_M / 2, 0, lambert(COUNTER_CREAM));
+  // Cream body, dark counter top, rider-brand stripe on the customer face.
+  add(PICKUP_BASE_W_M, PICKUP_BASE_H_M, PICKUP_BASE_D_M, 0, PICKUP_BASE_H_M / 2, 0, lambert(COUNTER_CREAM));
   add(
-    GRAB_BASE_W_M + GRAB_TOP_OVERHANG_M * 2,
-    GRAB_TOP_H_M,
-    GRAB_BASE_D_M + GRAB_TOP_OVERHANG_M * 2,
+    PICKUP_BASE_W_M + PICKUP_TOP_OVERHANG_M * 2,
+    PICKUP_TOP_H_M,
+    PICKUP_BASE_D_M + PICKUP_TOP_OVERHANG_M * 2,
     0,
-    GRAB_BASE_H_M + GRAB_TOP_H_M / 2,
+    PICKUP_BASE_H_M + PICKUP_TOP_H_M / 2,
     0,
     lambert(COUNTER_TOP),
   );
-  add(GRAB_STRIPE_W_M, GRAB_STRIPE_H_M, GRAB_STRIPE_D_M, 0, 0.6, GRAB_BASE_D_M / 2 + GRAB_STRIPE_D_M / 2, lambert(GRAB_GREEN));
+  add(PICKUP_STRIPE_W_M, PICKUP_STRIPE_H_M, PICKUP_STRIPE_D_M, 0, 0.6, PICKUP_BASE_D_M / 2 + PICKUP_STRIPE_D_M / 2, lambert(RIDER_COLOR));
   // One waiting parcel so the pickup point reads as "alive".
   add(
-    GRAB_PARCEL_SIZE_M,
-    GRAB_PARCEL_SIZE_M,
-    GRAB_PARCEL_SIZE_M,
-    GRAB_PARCEL_X_M,
-    GRAB_BASE_H_M + GRAB_TOP_H_M + GRAB_PARCEL_SIZE_M / 2,
+    PICKUP_PARCEL_SIZE_M,
+    PICKUP_PARCEL_SIZE_M,
+    PICKUP_PARCEL_SIZE_M,
+    PICKUP_PARCEL_X_M,
+    PICKUP_BASE_H_M + PICKUP_TOP_H_M + PICKUP_PARCEL_SIZE_M / 2,
     0,
     lambert(PARCEL_KRAFT),
   );
   scene.add(base);
 
   // Sign on the west wall above the counter, facing into the store.
-  const sign = bundle.signage.grabSign.clone(true);
-  sign.position.set(-GEOMETRY_WIDTH_M / 2 + 0.02, GRAB_SIGN_Y, GRAB.z);
+  const sign = bundle.signage.pickupSign.clone(true);
+  sign.position.set(-GEOMETRY_WIDTH_M / 2 + 0.02, PICKUP_SIGN_Y, PICKUP.z);
   sign.rotation.y = Math.PI / 2;
   scene.add(sign);
 
-  colliders.push(boxCollider(GRAB.x, GRAB.z, GRAB_BASE_D_M + GRAB_TOP_OVERHANG_M * 2, GRAB_BASE_W_M + GRAB_TOP_OVERHANG_M * 2));
+  colliders.push(boxCollider(PICKUP.x, PICKUP.z, PICKUP_BASE_D_M + PICKUP_TOP_OVERHANG_M * 2, PICKUP_BASE_W_M + PICKUP_TOP_OVERHANG_M * 2));
 }
 
 // ---------------------------------------------------------------------------
-// Storeroom door (top-left). Inert.
+// Staff door (back wall). Inert.
 // ---------------------------------------------------------------------------
 
 function buildStoreroomDoor(scene: THREE.Scene, colliders: Aabb[]): void {
@@ -439,7 +440,7 @@ function buildStoreroomDoor(scene: THREE.Scene, colliders: Aabb[]): void {
     mesh.position.set(x, y, z);
     group.add(mesh);
   };
-  // Door slab + dark warm-wood frame, proud of the north wall's inner face.
+  // Door slab + dark warm-wood frame, proud of the back wall's inner face.
   add(DOOR_SLAB_W_M, DOOR_SLAB_H_M, DOOR_SLAB_D_M, 0, DOOR_SLAB_H_M / 2, DOOR_SLAB_Z, lambert(DOOR_WOOD));
   add(DOOR_FRAME_POST_W_M, DOOR_FRAME_POST_H_M, DOOR_FRAME_POST_W_M, -(DOOR_SLAB_W_M / 2 + DOOR_FRAME_POST_W_M / 2), DOOR_FRAME_POST_H_M / 2, DOOR_SLAB_Z, lambert(DOOR_FRAME));
   add(DOOR_FRAME_POST_W_M, DOOR_FRAME_POST_H_M, DOOR_FRAME_POST_W_M, DOOR_SLAB_W_M / 2 + DOOR_FRAME_POST_W_M / 2, DOOR_FRAME_POST_H_M / 2, DOOR_SLAB_Z, lambert(DOOR_FRAME));
@@ -483,7 +484,7 @@ function buildStoreroomDoor(scene: THREE.Scene, colliders: Aabb[]): void {
 }
 
 // ---------------------------------------------------------------------------
-// Break-area bench (bottom-left). Inert.
+// Bench (west wall, near the door). Inert.
 // ---------------------------------------------------------------------------
 
 function buildBench(scene: THREE.Scene, colliders: Aabb[]): void {
@@ -552,12 +553,21 @@ export function buildStore(scene: THREE.Scene, bundle: AssetBundle): Aabb[] {
   CHECKOUT_XS.forEach((x, i) => buildCheckoutCounter(scene, bundle, colliders, x, i > 0));
   buildKedaiSign(scene, bundle);
 
-  // Grab pick-up counter (top-right), storeroom door (top-left), bench (bottom-left).
-  buildGrabPickup(scene, bundle, colliders);
+  // Rider pick-up counter, staff door and bench.
+  buildPickupCounter(scene, bundle, colliders);
   buildStoreroomDoor(scene, colliders);
   buildBench(scene, colliders);
 
-  // Entrance (north wall gap, top-centre) intentionally stays clear —
-  // the shell's dark void plane reads as the doorway into the stockroom.
+  // Soft shadows under every fixture that is not a gondola run (those carry
+  // their own): the footprint table lists the runs first.
+  const runCount = RUNS.length * (GONDOLA_XS.length + WALL_RUN_BACK_XS.length);
+  for (const box of solidFootprints().slice(runCount)) {
+    const shadow = blobShadow(box.maxX - box.minX + 0.12, box.maxZ - box.minZ + 0.12);
+    shadow.position.x = (box.minX + box.maxX) / 2;
+    shadow.position.z = (box.minZ + box.maxZ) / 2;
+    scene.add(shadow);
+  }
+
+  // The entrance (door gap in the front wall, built by the shell) stays clear.
   return colliders;
 }

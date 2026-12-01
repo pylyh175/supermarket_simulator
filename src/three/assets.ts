@@ -1,14 +1,13 @@
 // Asset pipeline for the cozy Malaysian supermarket.
 //
 // Strategy (Task 4 of the Phase 1 plan):
-//   1. Products are ALWAYS procedural — Malaysian packaging colors +
-//      CanvasTexture labels (Milo tin, Maggi, Roti, Nasi Lemak, …). No
-//      third-party asset ships a Milo tin, so labels are generated here.
+//   1. Products are ALWAYS procedural — Malaysian packaging colours and
+//      painted labels for the game's own invented brands (packLabels.ts).
 //   2. Shelves and the counter prefer self-contained Kenney glTFs (CC0,
 //      shipped in public/assets/furniture-kit/) and fall back to
 //      procedural primitives per-asset when the file is missing or fails
 //      to load. The game therefore boots with zero downloads as well.
-//   3. Signage (store sign / Grab pick-up) is procedural; customers are
+//   3. Signage (store sign / rider pick-up) is procedural; customers are
 //      built by src/game/customerRig.ts.
 //
 // Everything is built locally — no runtime network requests to external
@@ -16,13 +15,15 @@
 // procedural set instead.
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { PRODUCTS } from "../data/products";
-import { FALLBACK_PACK_SPEC, PACK_SPECS, type PackSpec } from "../data/packSpecs";
+import { PRODUCTS, type Product } from "../data/products";
+import { FALLBACK_PACK_SPEC, PACK_SPECS } from "../data/packSpecs";
+import { RIDER_BRAND, RIDER_COLOR } from "../data/store";
+import { LABEL_FONT, makeFaceLabel, makeWrapLabel } from "./packLabels";
 
 export interface AssetBundle {
   products: Map<string, THREE.Group>;
   counter: THREE.Group;
-  signage: { kedaiSign: THREE.Mesh; grabSign: THREE.Mesh };
+  signage: { kedaiSign: THREE.Mesh; pickupSign: THREE.Mesh };
 }
 
 /** Stage reporter for the loading overlay (label + 0..1 progress). */
@@ -40,15 +41,14 @@ const GLTF_TIMEOUT_MS = 6000;
 // Shared warm wood / cream palette (matches storeShell + plan constants).
 const COUNTER_CREAM = "#e8e2d6";
 const COUNTER_TOP = "#7a5a36";
-const GRAB_GREEN = "#00aa5b";
 const SIGN_WOOD_BG = "#46301f";
 const SIGN_CREAM = "#f3e5c2";
 
 // ---------------------------------------------------------------------------
-// Canvas texture helpers (system fonts only — no external font files).
+// Canvas texture helpers.
 // ---------------------------------------------------------------------------
-const FONT_STACK = "'Arial Black', Arial, 'Segoe UI', sans-serif";
-const FONT_BODY = "Arial, 'Segoe UI', sans-serif";
+const FONT_STACK = `900 ${LABEL_FONT}`;
+const FONT_BODY = `700 ${LABEL_FONT}`;
 
 function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement("canvas");
@@ -64,6 +64,12 @@ function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;
+}
+
+/** "900 <family>" + size → a canvas font shorthand ("900 32px <family>"). */
+function sizedFont(font: string, size: number): string {
+  const space = font.indexOf(" ");
+  return `${font.slice(0, space)} ${size}px ${font.slice(space + 1)}`;
 }
 
 /** Shrink `text` until it fits `maxWidth` at the current font. */
@@ -82,7 +88,7 @@ function drawFitted(
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   do {
-    ctx.font = `${size}px ${font}`;
+    ctx.font = sizedFont(font, size);
     if (ctx.measureText(text).width <= maxWidth || size <= 10) break;
     size -= 4;
   } while (size > 10);
@@ -105,14 +111,14 @@ function drawSpaced(
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   const widthAt = (size: number): number => {
-    ctx.font = `${size}px ${font}`;
+    ctx.font = sizedFont(font, size);
     let total = 0;
     for (const ch of text) total += ctx.measureText(ch).width + tracking;
     return total - tracking;
   };
   let size = baseSize;
   while (widthAt(size) > maxWidth && size > 10) size -= 2;
-  ctx.font = `${size}px ${font}`;
+  ctx.font = sizedFont(font, size);
   let cursor = centerX - widthAt(size) / 2;
   for (const ch of text) {
     ctx.fillText(ch, cursor, baselineY);
@@ -120,120 +126,10 @@ function drawSpaced(
   }
 }
 
-/** Deterministic pseudo-barcode — same product id, same pattern. */
-function hashString(text: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-/** Pick a readable text color (dark or cream) for a #rrggbb background. */
-function contrastOn(hex: string): string {
-  const value = hex.replace("#", "");
-  const channel = (i: number): number => {
-    const c = parseInt(value.slice(i * 2, i * 2 + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  };
-  const luminance = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-  return luminance > 0.35 ? "#241a10" : "#fdf6e9";
-}
-
-function drawBarcode(
-  ctx: CanvasRenderingContext2D,
-  seed: string,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  color: string,
-): void {
-  let state = hashString(seed) || 1;
-  const next = (): number => {
-    state = Math.imul(state ^ (state >>> 13), 0x5bd1e995);
-    state ^= state >>> 15;
-    return (state >>> 0) / 4294967296;
-  };
-  ctx.fillStyle = color;
-  let cursor = x;
-  while (cursor < x + width) {
-    const barWidth = 2 + Math.floor(next() * 5);
-    if (next() > 0.42) {
-      ctx.fillRect(cursor, y, barWidth, height);
-    }
-    cursor += barWidth + 2 + Math.floor(next() * 3);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Product packs — geometry + colours come from the shared pure table in
 // src/data/packSpecs.ts (also read by the planogram).
 // ---------------------------------------------------------------------------
-
-/**
- * Render a product label onto a canvas. Pack colors + accent pinstripe +
- * faux barcode only — every word of brand/variant/detail text has been
- * stripped (names are shown via the 3D hover tooltip instead).
- */
-function makeProductLabel(spec: PackSpec, seed: string): THREE.CanvasTexture {
-  const width = 256;
-  const height = 256;
-  const [canvas, ctx] = makeCanvas(width, height);
-
-  ctx.fillStyle = spec.body;
-  ctx.fillRect(0, 0, width, height);
-
-  // Top accent pinstripe.
-  ctx.fillStyle = spec.accent;
-  ctx.fillRect(0, 0, width, 14);
-
-  // Bottom band: faux barcode only. Barcode colour is picked from the
-  // accent's luminance so it stays readable on every pack.
-  ctx.fillStyle = spec.accent;
-  ctx.fillRect(0, height - 54, width, 54);
-  const bandFg = contrastOn(spec.accent);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(width - 104, height - 48, 92, 40);
-  ctx.clip();
-  drawBarcode(ctx, seed, width - 96, height - 46, 72, 34, bandFg);
-  ctx.restore();
-
-  return toTexture(canvas);
-}
-
-/**
- * Wrap-around label for round packs (bottles, jars). Canvas y maps to pack
- * height (top of canvas = top of pack): cap band, shoulder, label panel with
- * accent stripes + barcode, base.
- */
-function makeRoundLabel(spec: PackSpec, seed: string, capFrom: number, labelTo: number, labelFrom: number): THREE.CanvasTexture {
-  const size = 256;
-  const [canvas, ctx] = makeCanvas(size, size);
-  const y = (t: number): number => (1 - t) * size;
-  ctx.fillStyle = spec.body;
-  ctx.fillRect(0, 0, size, size);
-  // Cap / lid.
-  ctx.fillStyle = spec.side;
-  ctx.fillRect(0, 0, size, y(capFrom));
-  // Label panel.
-  const top = y(labelTo);
-  const bottom = y(labelFrom);
-  ctx.fillStyle = spec.accent;
-  ctx.fillRect(0, top, size, bottom - top);
-  ctx.fillStyle = spec.side;
-  ctx.fillRect(0, top + 6, size, 8);
-  ctx.fillRect(0, bottom - 14, size, 8);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(size - 80, bottom - 52, 64, 34);
-  ctx.clip();
-  drawBarcode(ctx, seed, size - 76, bottom - 50, 56, 30, contrastOn(spec.accent));
-  ctx.restore();
-  return toTexture(canvas);
-}
 
 /** Lathe profile sampled evenly in height so the texture's v = height fraction. */
 function latheProfile(radius: number, height: number, radiusAt: (t: number) => number): THREE.Vector2[] {
@@ -289,13 +185,14 @@ function groupBoxFaces(geometry: THREE.BoxGeometry, faceMaterial: readonly numbe
   return geometry;
 }
 
-function buildProduct(productId: string, name: string): THREE.Group {
+function buildProduct(product: Product): THREE.Group {
+  const productId = product.id;
   const spec = PACK_SPECS[productId] ?? FALLBACK_PACK_SPEC;
   const group = new THREE.Group();
   group.name = `product:${productId}`;
   // Belt-and-braces identity: placement also tags each clone via tagProduct.
   group.userData.productId = productId;
-  group.userData.productName = name;
+  group.userData.productName = product.name;
 
   const lambert = (color: string): THREE.MeshLambertMaterial =>
     new THREE.MeshLambertMaterial({ color, flatShading: true });
@@ -304,7 +201,7 @@ function buildProduct(productId: string, name: string): THREE.Group {
   if (spec.shape === "tin") {
     const [diameter, height] = spec.size;
     const radius = diameter / 2;
-    const sideMat = new THREE.MeshLambertMaterial({ map: makeProductLabel(spec, productId), flatShading: true });
+    const sideMat = new THREE.MeshLambertMaterial({ map: makeWrapLabel(product, spec), flatShading: true });
     const tin = new THREE.Mesh(
       new THREE.CylinderGeometry(radius, radius, height, 20),
       [sideMat, lambert(spec.accent), lambert(spec.side)],
@@ -317,9 +214,11 @@ function buildProduct(productId: string, name: string): THREE.Group {
   if (spec.shape === "bottle" || spec.shape === "jar") {
     const [diameter, height] = spec.size;
     const isBottle = spec.shape === "bottle";
+    // The paper label takes the accent colour so it stands out from the pack.
+    const labelSpec = { ...spec, body: spec.accent, accent: spec.side };
     const texture = isBottle
-      ? makeRoundLabel(spec, productId, 0.86, 0.58, 0.14)
-      : makeRoundLabel(spec, productId, 0.82, 0.74, 0.12);
+      ? makeWrapLabel(product, labelSpec, { capFrom: 0.86, labelTo: 0.58, labelFrom: 0.14 })
+      : makeWrapLabel(product, labelSpec, { capFrom: 0.82, labelTo: 0.74, labelFrom: 0.12 });
     const mesh = new THREE.Mesh(
       new THREE.LatheGeometry(latheProfile(diameter / 2, height, isBottle ? bottleRadius : jarRadius), 8),
       new THREE.MeshLambertMaterial({ map: texture }),
@@ -334,7 +233,10 @@ function buildProduct(productId: string, name: string): THREE.Group {
   // Flat packs (rice, mee hoon, soap…) and trays read better from above —
   // put the label on the top face instead of the thin front strip.
   const labelOnTop = spec.shape === "tray" || height < 0.08;
-  const labelMat = new THREE.MeshLambertMaterial({ map: makeProductLabel(spec, productId), flatShading: true });
+  const labelMat = new THREE.MeshLambertMaterial({
+    map: makeFaceLabel(product, spec, width, labelOnTop ? depth : height),
+    flatShading: true,
+  });
   const topMat = labelOnTop ? labelMat : lambert(spec.body);
   const faceMat = labelOnTop ? sideMat : labelMat;
   // Box faces: +x, -x, +y, -y, +z, -z → materials 0 side, 1 top, 2 face.
@@ -406,16 +308,16 @@ function buildKedaiSign(): THREE.Mesh {
   return mesh;
 }
 
-function buildGrabSign(): THREE.Mesh {
+function buildPickupSign(): THREE.Mesh {
   const [canvas, ctx] = makeCanvas(640, 300);
-  ctx.fillStyle = GRAB_GREEN;
+  ctx.fillStyle = RIDER_COLOR;
   ctx.fillRect(0, 0, 640, 300);
-  // Subtle darker green frame so it reads as a mounted sign, not a void.
-  ctx.strokeStyle = "#00824a";
+  // A darker frame so it reads as a mounted sign, not a void.
+  ctx.strokeStyle = "rgba(60, 30, 0, 0.35)";
   ctx.lineWidth = 16;
   ctx.strokeRect(8, 8, 624, 284);
-  drawFitted(ctx, "Grab", 320, 150, 480, 120, FONT_STACK, "#ffffff");
-  drawSpaced(ctx, "PICK-UP POINT", 320, 238, 560, 34, 10, FONT_BODY, "#eafff3");
+  drawFitted(ctx, RIDER_BRAND, 320, 150, 480, 120, FONT_STACK, "#ffffff");
+  drawSpaced(ctx, "AMBIL PESANAN · PICK-UP", 320, 238, 560, 34, 6, FONT_BODY, "#fff6e6");
 
   const texture = toTexture(canvas);
   const material = new THREE.MeshLambertMaterial({
@@ -426,7 +328,7 @@ function buildGrabSign(): THREE.Mesh {
     side: THREE.FrontSide,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.75), material);
-  mesh.name = "signage:grab-pickup";
+  mesh.name = "signage:pickup";
   return mesh;
 }
 
@@ -484,6 +386,18 @@ async function loadGltfGroup(url: string, targetHeightM: number): Promise<THREE.
 }
 
 /**
+ * Wait for the rounded UI font, so labels and signs are painted with it and
+ * not a fallback. Never rejects: on a timeout the system font is used.
+ */
+async function loadLabelFont(): Promise<void> {
+  try {
+    await withTimeout(Promise.all([document.fonts.load(`900 32px ${LABEL_FONT}`), document.fonts.load(`700 32px ${LABEL_FONT}`)]), 3000);
+  } catch {
+    // Font missing or slow — the fallback stack still draws every label.
+  }
+}
+
+/**
  * Canvas-free last resort: plain colored geometry, same bundle shape.
  * Used only if something unexpected fails during the normal path, so the
  * game still boots (never throws) even without 2D canvas support.
@@ -518,7 +432,7 @@ function buildEmergencyBundle(onStage?: AssetStageCallback): AssetBundle {
     counter: buildCounterProcedural(),
     signage: {
       kedaiSign: plainSign(SIGN_WOOD_BG, 3.4, 0.995, "signage:store-sign"),
-      grabSign: plainSign(GRAB_GREEN, 1.6, 0.75, "signage:grab-pickup"),
+      pickupSign: plainSign(RIDER_COLOR, 1.6, 0.75, "signage:pickup"),
     },
   };
 }
@@ -529,11 +443,12 @@ function buildEmergencyBundle(onStage?: AssetStageCallback): AssetBundle {
 export async function loadAssets(onStage?: AssetStageCallback): Promise<AssetBundle> {
   try {
     onStage?.("Menyediakan kedai…", 0.1);
+    await loadLabelFont();
 
     // Products (always procedural — see header comment).
     const products = new Map<string, THREE.Group>();
     for (const product of PRODUCTS) {
-      products.set(product.id, buildProduct(product.id, product.name));
+      products.set(product.id, buildProduct(product));
     }
     onStage?.("Memajang produk…", 0.45);
 
@@ -543,7 +458,7 @@ export async function loadAssets(onStage?: AssetStageCallback): Promise<AssetBun
     const counter = counterGltf ?? buildCounterProcedural();
 
     onStage?.("Menggantung papan tanda…", 0.85);
-    const signage = { kedaiSign: buildKedaiSign(), grabSign: buildGrabSign() };
+    const signage = { kedaiSign: buildKedaiSign(), pickupSign: buildPickupSign() };
 
     onStage?.("Dibuka! Selamat datang…", 1);
     return { products, counter, signage };

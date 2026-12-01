@@ -39,7 +39,7 @@ const LINES: Record<Moment, readonly string[]> = {
   leave: ["Jumpa lagi!", "Bye bye!", "Jalan dulu ya.", "See you!"],
   excuseMe: ["Tumpang lalu ya.", "Excuse me, boss.", "Sorry, tumpang lalu."],
   browse: [
-    "Wah, Milo dah naik harga…",
+    "Wah, koko malt dah naik harga…",
     "Mana kicap manis ni?",
     "Beras ada stok tak?",
     "Hmm, nak masak apa malam ni…",

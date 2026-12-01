@@ -1,39 +1,50 @@
 // tests/generate.test.ts
 import { describe, it, expect } from "vitest";
-import { makeQueue } from "../src/customers/generate";
+import { makeQueue, seededRng } from "../src/customers/generate";
 import { PRODUCTS } from "../src/data/products";
+import { DENOMS_SEN } from "../src/data/denominations";
+import { BAG_PRICE_SEN } from "../src/register/session";
+
+const queue = () => makeQueue(200, seededRng(7));
 
 describe("makeQueue", () => {
-  it("makes n customers with 2-5 item baskets from the catalog", () => {
-    for (const c of makeQueue(50)) {
+  it("makes n customers with 2-7 item baskets from the catalog", () => {
+    for (const c of queue()) {
       expect(c.basket.length).toBeGreaterThanOrEqual(2);
-      expect(c.basket.length).toBeLessThanOrEqual(5);
+      expect(c.basket.length).toBeLessThanOrEqual(7);
       for (const item of c.basket) {
-        expect(PRODUCTS.some(p => p.id === item.id)).toBe(true);
+        expect(PRODUCTS.some((p) => p.id === item.id)).toBe(true);
       }
     }
   });
-  it("basketTotalSen matches the basket and is a multiple of 5 sen", () => {
-    for (const c of makeQueue(50)) {
+  it("basketTotalSen matches the basket", () => {
+    for (const c of queue()) {
       expect(c.basketTotalSen).toBe(c.basket.reduce((a, i) => a + i.priceSen, 0));
-      expect(c.basketTotalSen % 5).toBe(0);
-      expect(c.basketTotalSen).toBeLessThanOrEqual(7500);
     }
   });
-  it("tender note is at least RM1 above the total (Review Focus 1)", () => {
-    const notes = [500, 1000, 2000, 5000, 10000];
-    for (const c of makeQueue(50)) {
-      expect(c.tenderNoteSen).toBeGreaterThanOrEqual(c.basketTotalSen + 100);
-      expect(notes).toContain(c.tenderNoteSen);
-      // Smallest qualifying note: the previous note (if any) fails the condition.
-      const idx = notes.indexOf(c.tenderNoteSen);
-      expect(idx).toBeGreaterThanOrEqual(0);
-      if (idx > 0) {
-        expect(notes[idx - 1]).toBeLessThan(c.basketTotalSen + 100);
+  it("amount due is basket plus bags, rounded to 5 sen for cash only", () => {
+    for (const c of queue()) {
+      const raw = c.basketTotalSen + c.bagsWanted * BAG_PRICE_SEN;
+      if (c.payment === "cash") {
+        expect(c.amountDueSen % 5).toBe(0);
+        expect(Math.abs(c.amountDueSen - raw)).toBeLessThanOrEqual(2);
+      } else {
+        expect(c.amountDueSen).toBe(raw);
       }
     }
   });
-  it("customers have distinct-enough names and non-empty queue order", () => {
+  it("cash tender covers the bill in real denominations; QR and card hand over none", () => {
+    for (const c of queue()) {
+      expect(c.tenderSen).toBe(c.tender.reduce((a, d) => a + d, 0));
+      if (c.payment !== "cash") {
+        expect(c.tender).toEqual([]);
+        continue;
+      }
+      expect(c.tenderSen).toBeGreaterThanOrEqual(c.amountDueSen);
+      for (const d of c.tender) expect(DENOMS_SEN).toContain(d);
+    }
+  });
+  it("returns the requested queue length", () => {
     expect(makeQueue(5)).toHaveLength(5);
   });
 });

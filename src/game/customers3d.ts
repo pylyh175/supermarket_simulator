@@ -1,17 +1,19 @@
 // Customer crowd in 3D. Shoppers come in through the doorway (door chime),
 // browse a few shelves along the aisle lanes, join a visible queue of up to
-// three behind the till, get served, and walk out carrying their bag.
+// six behind the till, get served, and walk out carrying their bag.
 //
 // Cozy rules: nobody gets angry or leaves unserved. A customer kept waiting
 // just checks their phone. Shoppers pause and say "tumpang lalu" when the
 // player blocks their way.
 //
 // Speech bubbles and name pills are DOM elements projected above the heads
-// every frame (#labels layer).
+// every frame (#labels layer, styled in style.css).
 import * as THREE from "three";
 import { makeCustomer, type Customer } from "../customers/generate";
 import { line, type Moment } from "../customers/dialogue";
+import type { GameBus } from "./events";
 import { greetingFor, spawnIntervalS } from "./shift";
+import { smoothstep } from "./tween";
 import {
   BROWSE_STOPS,
   QUEUE_SLOTS,
@@ -25,6 +27,7 @@ import {
   buildRig,
   setCarry,
   setHandProp,
+  setMood,
   type Carry,
   type HandProp,
   type Rig,
@@ -122,6 +125,7 @@ export interface CustomerAvatar {
 export class Customers3D {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly events: GameBus;
   private readonly labelsRoot: HTMLDivElement;
   private readonly scratch = new THREE.Vector3();
   private readonly agents: Agent[] = [];
@@ -131,12 +135,12 @@ export class Customers3D {
   private clockMinutes = 9 * 60;
   /** Bumped on every spawn/despawn so main.ts can refresh hover occluders. */
   version = 0;
-  /** Fired when a shopper walks in (door chime). */
-  onArrive: (() => void) | null = null;
 
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  /** `events` receives customerArrived when a shopper walks in. */
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, events: GameBus) {
     this.scene = scene;
     this.camera = camera;
+    this.events = events;
     this.labelsRoot = ensureLabelsRoot();
   }
 
@@ -253,7 +257,7 @@ export class Customers3D {
     setCarry(rig, "basket");
     this.agents.push(agent);
     this.version += 1;
-    this.onArrive?.();
+    this.events.emit("customerArrived");
     this.planNext(agent);
   }
 
@@ -352,6 +356,7 @@ export class Customers3D {
       if (agent.lookAt) this.turnToward(agent, Math.atan2(agent.lookAt.x - pos.x, agent.lookAt.z - pos.z), dt);
       if (agent.pauseS <= 0) {
         agent.lookAt = null;
+        setMood(agent.rig, "happy");
         // Step back onto the lane, then pick the next thing to do.
         if (agent.returnTo) {
           agent.path = [{ ...ROUTE_NODES[agent.returnTo] }];
@@ -379,6 +384,7 @@ export class Customers3D {
       case "browsing":
         if (agent.lookAt) {
           agent.pauseS = randRange(BROWSE_PAUSE_S[0], BROWSE_PAUSE_S[1]);
+          setMood(agent.rig, "thinking");
           agent.gesture = { kind: "pick", t: 0, duration: 1.3, prop: null };
           if (Math.random() < 0.25) this.say(agent, line("browse", { rng: Math.random }), 2.6);
         } else {
@@ -493,7 +499,7 @@ export class Customers3D {
       if (g.hold) g.t = Math.min(g.t, g.duration / 2);
       const u = Math.min(1, g.t / g.duration);
       // Ramp in (0–25 %), hold, ramp out (75–100 %).
-      const w = u < 0.25 ? smooth(u / 0.25) : u > 0.75 ? smooth((1 - u) / 0.25) : 1;
+      const w = u < 0.25 ? smoothstep(u / 0.25) : u > 0.75 ? smoothstep((1 - u) / 0.25) : 1;
       const pose = GESTURE_POSES[g.kind];
       const wiggle = g.kind === "wave" ? Math.sin(g.t * 14) * 0.25 : 0;
       armX = armX * (1 - w) + pose.x * w;
@@ -528,8 +534,10 @@ export class Customers3D {
       customer: agent.customer,
       group: agent.rig.root,
       say: (text, seconds) => this.say(agent, text, seconds),
-      sayMoment: (moment, extra) =>
-        this.say(agent, line(moment, { rng: Math.random, greeting: greetingFor(this.clockMinutes), ...extra })),
+      sayMoment: (moment, extra) => {
+        setMood(agent.rig, PUZZLED_MOMENTS.has(moment) ? "puzzled" : "happy");
+        this.say(agent, line(moment, { rng: Math.random, greeting: greetingFor(this.clockMinutes), ...extra }));
+      },
       gesture: (kind, prop = null, durationS, hold = false) => {
         agent.gesture = { kind, t: 0, duration: durationS ?? GESTURE_POSES[kind].duration, prop, hold };
       },
@@ -572,6 +580,9 @@ export class Customers3D {
   }
 }
 
+/** Lines said with a puzzled face; every other line is said smiling. */
+const PUZZLED_MOMENTS: ReadonlySet<Moment> = new Set<Moment>(["short", "over", "bagForgotten", "tooManyBags", "noBagThanks"]);
+
 const GESTURE_POSES: Record<GestureKind, { x: number; z: number; duration: number }> = {
   reach: { x: -0.85, z: 0.25, duration: 0.6 },
   give: { x: -1.35, z: 0.05, duration: 1.3 },
@@ -581,11 +592,6 @@ const GESTURE_POSES: Record<GestureKind, { x: number; z: number; duration: numbe
   wave: { x: -2.6, z: -0.3, duration: 1.4 },
 };
 
-function smooth(u: number): number {
-  const c = Math.max(0, Math.min(1, u));
-  return c * c * (3 - 2 * c);
-}
-
 function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
@@ -594,49 +600,8 @@ function randRange(min: number, max: number): number {
 // #labels overlay — click-through DOM layer for name pills + speech bubbles.
 // ---------------------------------------------------------------------------
 const LABELS_ROOT_ID = "labels";
-const LABELS_STYLE_ID = "customer-labels-style";
 
 function ensureLabelsRoot(): HTMLDivElement {
-  if (!document.getElementById(LABELS_STYLE_ID)) {
-    const style = document.createElement("style");
-    style.id = LABELS_STYLE_ID;
-    style.textContent = `
-      #${LABELS_ROOT_ID} {
-        position: fixed; inset: 0; z-index: 5;
-        pointer-events: none; overflow: hidden;
-      }
-      .customer-label {
-        position: absolute; left: 0; top: 0;
-        padding: 2px 10px 3px;
-        border-radius: 999px; border: 1px solid #caa46a;
-        background: rgba(253, 246, 233, 0.9);
-        color: #4a3b28;
-        font: 700 11px/1.5 system-ui, "Segoe UI", "Trebuchet MS", sans-serif;
-        letter-spacing: 0.04em; white-space: nowrap;
-        box-shadow: 0 1px 4px rgba(46, 32, 12, 0.3);
-      }
-      .customer-bubble {
-        position: absolute; left: 0; top: 0;
-        max-width: 230px; padding: 6px 11px 7px;
-        border-radius: 14px; border: 2px solid #caa46a;
-        background: #fffaf0; color: #3b2d1d;
-        font: 600 13px/1.35 system-ui, "Segoe UI", "Trebuchet MS", sans-serif;
-        box-shadow: 0 3px 10px rgba(46, 32, 12, 0.28);
-        margin-top: -10px;
-      }
-      .customer-bubble::after {
-        content: ""; position: absolute; left: 50%; bottom: -9px;
-        transform: translateX(-50%);
-        border: 8px solid transparent; border-top-color: #caa46a; border-bottom: 0;
-      }
-      .customer-bubble b {
-        display: block; font-size: 10px; letter-spacing: 0.08em;
-        text-transform: uppercase; color: #a1603a; margin-bottom: 1px;
-      }
-    `;
-    document.head.appendChild(style);
-  }
-
   const existing = document.getElementById(LABELS_ROOT_ID);
   if (existing instanceof HTMLDivElement) return existing;
 

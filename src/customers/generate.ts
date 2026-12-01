@@ -11,7 +11,7 @@ import { makeChange } from "../register/change";
 export type Rng = () => number;
 
 /** Number of distinct customer looks the 3D rig can dress (see customerRig.ts). */
-export const LOOK_COUNT = 8;
+export const LOOK_COUNT = 11;
 
 export interface Customer {
   id: number;
@@ -44,6 +44,9 @@ const NAMES_BY_LOOK: readonly (readonly string[])[] = [
   ["Uncle Tan", "Ah Seng", "Uncle Muthu", "Ganesh", "Ravi", "Uncle Lee"], // cap
   ["Aisyah", "Amirah", "Syafiqah", "Nurul", "Farah"], // tudung, young
   ["Puvaneswari", "Kavitha", "Devi", "Priya", "Michelle", "Xin Yi"], // long hair
+  ["Atuk Hamid", "Ah Kong", "Uncle Samy", "Tok Wan", "Uncle Chong"], // older man
+  ["Nenek Kiah", "Ah Ma", "Paati Letchumi", "Mak Tok", "Auntie Ho"], // older woman, grey bun
+  ["Adik Aiman", "Wen Jie", "Kumaran", "Adik Sofea", "Mei Mei"], // child on an errand
 ];
 
 const NOTES_SEN = [10000, 5000, 2000, 1000, 500, 100];

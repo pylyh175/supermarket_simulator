@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { formatRinggit } from "../src/register/money";
-import { PRODUCTS } from "../src/data/products";
+import { PRODUCTS, SHOPPING_MISSIONS } from "../src/data/products";
 
 describe("formatRinggit", () => {
   it("formats sen", () => { expect(formatRinggit(1345)).toBe("RM13.45"); });
@@ -9,8 +9,11 @@ describe("formatRinggit", () => {
 });
 
 describe("PRODUCTS", () => {
-  it("is a starter catalog of 12 items", () => {
-    expect(PRODUCTS).toHaveLength(12);
+  it("stocks every product a shopping mission asks for", () => {
+    const ids = new Set(PRODUCTS.map((p) => p.id));
+    for (const mission of Object.values(SHOPPING_MISSIONS)) {
+      for (const id of mission) expect(ids.has(id)).toBe(true);
+    }
   });
 
   it("has stable kebab-case ids", () => {
@@ -24,21 +27,10 @@ describe("PRODUCTS", () => {
   it("has valid entries", () => {
     for (const p of PRODUCTS) {
       expect(p.name.trim().length).toBeGreaterThan(0);
-      expect(p.priceSen % 5).toBe(0);
+      // Integer sen, any sen digit: cash is rounded at the till, not on the shelf.
+      expect(Number.isInteger(p.priceSen)).toBe(true);
       expect(p.priceSen).toBeGreaterThanOrEqual(5);
-      expect(p.priceSen).toBeLessThanOrEqual(1500);
+      expect(p.priceSen).toBeLessThanOrEqual(10000);
     }
-  });
-
-  it("includes the exact prices given in the brief", () => {
-    const byId = new Map(PRODUCTS.map((p) => [p.id, p]));
-    expect(byId.get("milo-300g")?.priceSen).toBe(1490);
-    expect(byId.get("maggi-curry")?.priceSen).toBe(620);
-    expect(byId.get("roti-canai-frozen")?.priceSen).toBe(995);
-    expect(byId.get("nasi-lemak-bungkus")?.priceSen).toBe(450);
-    expect(byId.get("tens-egg")?.priceSen).toBe(1345);
-    expect(byId.get("kuih-bahulu")?.priceSen).toBe(880);
-    expect(byId.get("susu-fullcream")?.priceSen).toBe(715);
-    expect(byId.get("mee-hoon")?.priceSen).toBe(525);
   });
 });

@@ -24,10 +24,16 @@ import {
 export { STORE_WIDTH_M, STORE_DEPTH_M, WALL_THICKNESS_M };
 export const WALL_HEIGHT_M = CEILING_HEIGHT_M;
 
-const FLOOR_COLOR = "#d6d3cc";
-const WALL_COLOR = "#ebe8e1";
-const FRAME_COLOR = "#b8bec4"; // aluminium shopfront frame
-const FOG_COLOR = "#eef2f5";
+const WALL_COLOR = "#fdf6e6";
+// Wall band above the shelving: pandan green with a turmeric pinstripe.
+const BAND_COLOR = "#6faa5c";
+const BAND_TRIM_COLOR = "#f2b632";
+const BAND_Y_M = 2.85;
+const BAND_H_M = 0.42;
+const BAND_TRIM_H_M = 0.06;
+const FLOOR_TILE_M = 0.6;
+const FRAME_COLOR = "#c9c2b4"; // shopfront frame
+const FOG_COLOR = "#f7efe0";
 const FOG_NEAR_M = 25;
 const FOG_FAR_M = 60;
 
@@ -57,14 +63,33 @@ function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2
 /** Ceiling tiles: white squares with a grey T-bar grid, one tile per texture repeat. */
 function ceilingTexture(): THREE.CanvasTexture {
   const t = canvasTexture(128, 128, (ctx) => {
-    ctx.fillStyle = "#f7f7f5";
+    ctx.fillStyle = "#fbf6ea";
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = "#cfd2d4";
+    ctx.fillStyle = "#ded4c0";
     ctx.fillRect(0, 0, 128, 3);
     ctx.fillRect(0, 0, 3, 128);
   });
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(STORE_WIDTH_M / TILE_M, STORE_DEPTH_M / TILE_M);
+  return t;
+}
+
+/** Floor tiles: two creams in a checker, darker grout. One texture repeat = 2 × 2 tiles. */
+function floorTexture(): THREE.CanvasTexture {
+  const t = canvasTexture(128, 128, (ctx) => {
+    ctx.fillStyle = "#d8c7a6"; // grout
+    ctx.fillRect(0, 0, 128, 128);
+    const tiles = ["#f3e8d2", "#eadcc0"];
+    for (let row = 0; row < 2; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
+        ctx.fillStyle = tiles[(row + col) % 2];
+        ctx.fillRect(col * 64 + 1, row * 64 + 1, 62, 62);
+      }
+    }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(STORE_WIDTH_M / (2 * FLOOR_TILE_M), STORE_DEPTH_M / (2 * FLOOR_TILE_M));
+  t.anisotropy = 8;
   return t;
 }
 
@@ -149,7 +174,7 @@ export function buildStoreShell(scene: THREE.Scene): Aabb[] {
 
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(STORE_WIDTH_M, STORE_DEPTH_M),
-    new THREE.MeshStandardMaterial({ color: FLOOR_COLOR, roughness: 0.85, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.85, metalness: 0 }),
   );
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
@@ -158,7 +183,7 @@ export function buildStoreShell(scene: THREE.Scene): Aabb[] {
   const ceiling = new THREE.Mesh(
     new THREE.PlaneGeometry(STORE_WIDTH_M, STORE_DEPTH_M),
     // Unlit: real ceilings read bright from the strip lights' bounce.
-    new THREE.MeshBasicMaterial({ map: ceilingTexture(), color: "#e9ebec" }),
+    new THREE.MeshBasicMaterial({ map: ceilingTexture(), color: "#f1eadb" }),
   );
   ceiling.rotation.x = Math.PI / 2; // faces downward
   ceiling.position.y = H;
@@ -178,7 +203,7 @@ export function buildStoreShell(scene: THREE.Scene): Aabb[] {
       fixtures.push(g);
     }
   }
-  const lights = new THREE.Mesh(mergeGeometries(fixtures)!, new THREE.MeshBasicMaterial({ color: "#ffffff" }));
+  const lights = new THREE.Mesh(mergeGeometries(fixtures)!, new THREE.MeshBasicMaterial({ color: "#fff8e6" }));
   scene.add(lights);
   for (const g of fixtures) g.dispose();
 
@@ -194,6 +219,20 @@ export function buildStoreShell(scene: THREE.Scene): Aabb[] {
   addBox(STORE_WIDTH_M + 2 * t, H, t, 0, H / 2, -hd - t / 2);
   addBox(t, H, STORE_DEPTH_M, -hw - t / 2, H / 2, 0);
   addBox(t, H, STORE_DEPTH_M, hw + t / 2, H / 2, 0);
+
+  // Colour band round all four walls, above the shelving and the glass.
+  const bandMat = new THREE.MeshLambertMaterial({ color: BAND_COLOR });
+  const trimMat = new THREE.MeshLambertMaterial({ color: BAND_TRIM_COLOR });
+  const bandY = BAND_Y_M + BAND_H_M / 2;
+  const trimY = BAND_Y_M + BAND_H_M + BAND_TRIM_H_M / 2;
+  for (const z of [-hd + 0.01, hd - 0.01]) {
+    addBox(STORE_WIDTH_M, BAND_H_M, 0.02, 0, bandY, z, bandMat);
+    addBox(STORE_WIDTH_M, BAND_TRIM_H_M, 0.024, 0, trimY, z, trimMat);
+  }
+  for (const x of [-hw + 0.01, hw - 0.01]) {
+    addBox(0.02, BAND_H_M, STORE_DEPTH_M, x, bandY, 0, bandMat);
+    addBox(0.024, BAND_TRIM_H_M, STORE_DEPTH_M, x, trimY, 0, trimMat);
+  }
 
   // Front (+Z) shopfront: kick wall, glass, frosted band, header; door gap at DOOR.
   const frontZ = FRONT_Z + t / 2;

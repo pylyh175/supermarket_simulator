@@ -68,8 +68,8 @@ const TAG_HAIRLINE_W = 2;
 const TAG_BORDER_INSET = 4;
 const TAG_HAIRLINE_INSET = 12;
 
-const FONT_NAME = "Arial, 'Segoe UI', sans-serif";
-const FONT_PRICE = "'Arial Black', Arial, 'Segoe UI', sans-serif";
+const FONT_NAME = `"Nunito", Arial, "Segoe UI", sans-serif`;
+const FONT_PRICE = `"Nunito", "Arial Black", Arial, sans-serif`;
 const MIN_TEXT_SIZE_PX = 10;
 /** Small-caps tier ratio: non-initial letters render at 78 % of the full cap size. */
 const SMALL_CAP_RATIO = 0.78;

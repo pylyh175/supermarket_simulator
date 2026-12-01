@@ -4,14 +4,18 @@ import {
   tagProduct,
   TOOLTIP_MAX_DISTANCE_M,
 } from "../src/game/hover";
+import { PRODUCTS } from "../src/data/products";
+import { formatRinggit } from "../src/register/money";
 
 describe("resolveTooltip", () => {
-  it("resolves milo-300g to its name and formatted price", () => {
-    expect(resolveTooltip("milo-300g")).toEqual({ title: "Milo 300g", price: "RM14.90" });
+  it("resolves every catalogue id to its name and formatted price", () => {
+    for (const p of PRODUCTS) {
+      expect(resolveTooltip(p.id)).toEqual({ title: p.name, price: formatRinggit(p.priceSen) });
+    }
   });
 
   it("resolves soap-bar to its name and formatted price", () => {
-    expect(resolveTooltip("soap-bar")).toEqual({ title: "Soap Bar", price: "RM1.65" });
+    expect(resolveTooltip("soap-bar")).toEqual({ title: "Sabun Mandi 115g", price: "RM2.49" });
   });
 
   it("returns null for an unknown id", () => {
@@ -36,8 +40,8 @@ describe("TOOLTIP_MAX_DISTANCE_M", () => {
 describe("tagProduct", () => {
   it("sets userData.productId and leaves other keys untouched", () => {
     const obj = { userData: { productId: "old", other: "keep-me", count: 42 } };
-    tagProduct(obj, "maggi-curry");
-    expect(obj.userData.productId).toBe("maggi-curry");
+    tagProduct(obj, "mi-kari-5pk");
+    expect(obj.userData.productId).toBe("mi-kari-5pk");
     expect(obj.userData.other).toBe("keep-me");
     expect(obj.userData.count).toBe(42);
   });

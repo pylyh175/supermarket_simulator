@@ -18,6 +18,7 @@ import {
   UNIT_HEIGHT_M,
   UPRIGHT_W_M,
 } from "../game/storeGeometry";
+import { blobShadow } from "./blobShadow";
 
 export type RunKind = "double" | "wall";
 
@@ -34,9 +35,9 @@ function perforatedTexture(): THREE.CanvasTexture {
   canvas.width = canvas.height = 64;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#d9dcdf";
+    ctx.fillStyle = "#efe7d6";
     ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = "#9da3a8";
+    ctx.fillStyle = "#cdbfa6";
     for (let y = 8; y < 64; y += 16) for (let x = 8; x < 64; x += 16) ctx.fillRect(x - 2, y - 2, 4, 4);
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -49,10 +50,10 @@ function perforatedTexture(): THREE.CanvasTexture {
 
 function sharedMaterials(): NonNullable<typeof materials> {
   materials ??= {
-    steel: new THREE.MeshLambertMaterial({ color: "#8d949b" }),
+    steel: new THREE.MeshLambertMaterial({ color: "#fdfaf2" }),
     panel: new THREE.MeshLambertMaterial({ map: perforatedTexture() }),
-    shelf: new THREE.MeshLambertMaterial({ color: "#f2f2f0" }),
-    strip: new THREE.MeshLambertMaterial({ color: "#2b2f33" }),
+    shelf: new THREE.MeshLambertMaterial({ color: "#faf5ea" }),
+    strip: new THREE.MeshLambertMaterial({ color: "#3d7434" }),
   };
   return materials;
 }
@@ -108,5 +109,8 @@ export function buildRunMeshes(kind: RunKind): THREE.Group {
   const panel = new THREE.Mesh(new THREE.BoxGeometry(PANEL_T_M, UNIT_HEIGHT_M, RUN_LENGTH_M), m.panel);
   panel.position.set(panelX, UNIT_HEIGHT_M / 2, 0);
   group.add(panel);
+  const shadow = blobShadow(depth + 0.1, RUN_LENGTH_M + 0.1);
+  shadow.position.x = centerX;
+  group.add(shadow);
   return group;
 }

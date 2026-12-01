@@ -23,11 +23,11 @@ export interface PackSpec {
 
 export const PACK_SPECS: Record<string, PackSpec> = {
   // Beverages
-  "milo-400g": { shape: "tin", size: [0.105, 0.15, 0.105], body: "#1f6f3f", side: "#175733", accent: "#6b3a1e" },
+  "koko-malt-400g": { shape: "tin", size: [0.105, 0.15, 0.105], body: "#6b3f24", side: "#4f2e1a", accent: "#f2b632" },
   "kopi-3in1": { shape: "box", size: [0.15, 0.2, 0.065], body: "#7a3b1d", side: "#5c2c15", accent: "#f3e3c8" },
   "teh-tarik-3in1": { shape: "box", size: [0.15, 0.2, 0.065], body: "#d9822b", side: "#b0651c", accent: "#fff1d6" },
-  "isotonic-1-5l": { shape: "bottle", size: [0.09, 0.3, 0.09], body: "#e9f3fb", side: "#1f5fae", accent: "#1f5fae" },
-  "mineral-1-5l": { shape: "bottle", size: [0.088, 0.3, 0.088], body: "#cfe8f5", side: "#2a8bc9", accent: "#2a8bc9" },
+  "isotonic-1-5l": { shape: "bottle", size: [0.09, 0.3, 0.09], body: "#e6f6f3", side: "#168f86", accent: "#ffffff" },
+  "mineral-1-5l": { shape: "bottle", size: [0.088, 0.3, 0.088], body: "#cfe8f5", side: "#2a8bc9", accent: "#ffffff" },
   "sirap-ros-2l": { shape: "bottle", size: [0.1, 0.29, 0.1], body: "#c2185b", side: "#8e1243", accent: "#f8d7e3" },
   "soya-1l": { shape: "box", size: [0.072, 0.21, 0.072], body: "#5c9e3c", side: "#467a2d", accent: "#fff6dc" },
 
@@ -45,7 +45,7 @@ export const PACK_SPECS: Record<string, PackSpec> = {
   "tepung-1kg": { shape: "bag", size: [0.13, 0.2, 0.07], body: "#f7efe0", side: "#dccfb5", accent: "#c62828" },
   "garam-500g": { shape: "bag", size: [0.11, 0.16, 0.05], body: "#e3f2fd", side: "#bcd7ec", accent: "#1565c0" },
   "mee-hoon": { shape: "bag", size: [0.28, 0.05, 0.2], body: "#f2c230", side: "#c99a1d", accent: "#b45309" },
-  "maggi-curry": { shape: "box", size: [0.16, 0.21, 0.085], body: "#d42a1e", side: "#b02015", accent: "#ffd21e" },
+  "mi-kari-5pk": { shape: "box", size: [0.16, 0.21, 0.085], body: "#e07b1f", side: "#b85f12", accent: "#2e7d32" },
   "mi-ayam-5pk": { shape: "box", size: [0.16, 0.21, 0.085], body: "#f4b400", side: "#c99000", accent: "#c62828" },
   "roti-putih": { shape: "bag", size: [0.24, 0.12, 0.12], body: "#fff6e0", side: "#e8d8b0", accent: "#c62828" },
 
