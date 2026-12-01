@@ -67,6 +67,17 @@ export function withdraw(d: Drawer, denomSen: number): Drawer | null {
   return { ...d, [denomSen]: count - 1 };
 }
 
+/**
+ * Undo a cash sale in progress. The change on the tray goes back in first, so
+ * the customer's own tender is always there to hand back — even when one of
+ * their notes was moved onto the tray.
+ */
+export function refundVoidedCash(d: Drawer, tender: readonly number[], tray: readonly number[]): Drawer {
+  let next = deposit(d, tray);
+  for (const piece of tender) next = withdraw(next, piece) ?? next;
+  return next;
+}
+
 /** Change-giving slots (RM20 and below) that are running low. */
 export function lowDenominations(d: Drawer): number[] {
   return DENOMS_SEN.filter(
