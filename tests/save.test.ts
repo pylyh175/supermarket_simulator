@@ -13,10 +13,15 @@ const stub = () => {
 };
 
 describe("save/load", () => {
-  it("round-trips money", () => {
+  it("round-trips money and day", () => {
     const s = stub();
-    saveGame({ version: 1, moneySen: 3235 }, s);
-    expect(loadGame(s)).toEqual({ version: 1, moneySen: 3235 });
+    saveGame({ version: 2, moneySen: 3235, day: 4 }, s);
+    expect(loadGame(s)).toEqual({ version: 2, moneySen: 3235, day: 4 });
+  });
+  it("loads a version-1 save as day 1", () => {
+    const s = stub();
+    s.setItem("supermarket-sim-save", JSON.stringify({ version: 1, moneySen: 3235 }));
+    expect(loadGame(s)).toEqual({ version: 2, moneySen: 3235, day: 1 });
   });
   it("returns null on corrupt JSON", () => {
     const s = stub();
