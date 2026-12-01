@@ -9,11 +9,13 @@ import { FpsController } from "../player/FpsController";
 import { eyeHeightM } from "../player/movement";
 import type { Aabb } from "../player/colliders";
 import { Customers3D, type CustomerAvatar } from "../game/customers3d";
+import { LOOKS, buildRig } from "../game/customerRig";
 import { TillStation } from "../game/TillStation";
+import { Emitter, type GameEvents, type SaleResult } from "../game/events";
+import { smoothstep } from "../game/tween";
 import { CheckoutFlow } from "./checkoutFlow";
-import { CashierMachine, STAND_W, STORE_NAME, type SaleResult } from "./cashierMachine";
+import { CashierMachine } from "./cashierMachine";
 import { playDoorChime, playPlip, primeAudio, setMasterVolume, startAmbience } from "../audio/cues";
-import { formatRinggit } from "../register/money";
 import { loadGame, saveGame } from "../state/save";
 import { loadSettings, saveSettings, type Settings } from "../state/settings";
 import { resolveTooltip, TOOLTIP_MAX_DISTANCE_M } from "../game/hover";
@@ -27,19 +29,22 @@ import {
   type ShiftStats,
 } from "../game/shift";
 import { FLOAT_SEN } from "../register/drawer";
+import { parseDevFlags } from "../dev/devFlags";
+import { buildHud } from "../ui/hud";
+import { createLoadingOverlay, hideLoading, showLoading, updateLoading } from "../ui/loading";
+import { buildMenu } from "../ui/menu";
+import { buildSummary } from "../ui/summary";
 
 // Clamp the per-frame delta (≤ 50 ms) so a tab-switch resume can't tunnel
 // the player through walls. Declared above the boot guard: boot() runs
 // synchronously and animate() reads this on the first frame.
 const MAX_FRAME_DELTA_S = 0.05;
-/** Seconds the camera takes to glide to / from the cashier's view. */
-const CAMERA_GLIDE_S = 0.55;
+/** Seconds the player's feet take to ease to the till spot when a sale starts. */
+const STATION_EASE_S = 0.35;
 const BASE_FOV = 70;
-/** Field of view while holding right-click at the till. */
+/** Field of view while holding right-click. */
 const ZOOM_FOV = 45;
 const DEG = Math.PI / 180;
-/** Mouse-look range at the till; yaw is measured from facing the counter. */
-const TILL_LOOK = { yawHalfRange: 100 * DEG, pitchMin: -75 * DEG, pitchMax: 35 * DEG };
 
 // Hover tint written into the hovered instance's instanceColor slot and the
 // write-back value used on unhover. Shared, never mutated.
@@ -68,17 +73,17 @@ function boot(): void {
   document.getElementById("game")?.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#eef2f5");
+  scene.background = new THREE.Color("#f7efe0");
 
-  // Bright cool-white supermarket lighting (~5000 K strip lights are
+  // Warm-white shop lighting (~4000 K; the strip lights themselves are
   // emissive meshes in storeShell) — shadows intentionally OFF.
-  const hemisphere = new THREE.HemisphereLight(0xf4f8ff, 0xb4bbc0, 2.0);
+  const hemisphere = new THREE.HemisphereLight(0xfff8ec, 0xf0e3cd, 1.9);
   scene.add(hemisphere);
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  const sun = new THREE.DirectionalLight(0xfff2dc, 1.0);
   sun.position.set(4, 12, 6);
   scene.add(sun);
   // Even fill so walls facing away from the key light don't read grey.
-  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+  scene.add(new THREE.AmbientLight(0xfff6e6, 0.5));
 
   const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
   camera.rotation.order = "YXZ"; // yaw (Y) then pitch (X)
@@ -95,38 +100,22 @@ function boot(): void {
   let settings: Settings = loadSettings();
   setMasterVolume(settings.volume);
 
+  // Dev-only URL flags (see dev/devFlags.ts); always null in a production build.
+  const dev = import.meta.env.DEV ? parseDevFlags(window.location.search) : null;
+
   const saved = loadSavedGame();
   let moneySen = saved?.moneySen ?? 0;
-  let day = saved?.day ?? 1;
-  let clockMinutes = SHIFT_OPEN_MIN;
+  let day = dev?.day ?? saved?.day ?? 1;
+  let clockMinutes = dev?.clockMinutes ?? SHIFT_OPEN_MIN;
   let stats: ShiftStats = emptyStats();
   let dayOver = false;
 
+  const events = new Emitter<GameEvents>();
   const hud = buildHud();
-  const renderMoney = (): void => {
-    hud.money.textContent = `Takings: ${formatRinggit(moneySen)}`;
-  };
-  let lastChangeKey = "";
-  const renderChangePanel = (status: { dueSen: number; onTraySen: number; hint: string | null } | null): void => {
-    const key = status ? `${status.dueSen}|${status.onTraySen}|${status.hint ?? ""}` : "";
-    if (key === lastChangeKey) return;
-    lastChangeKey = key;
-    hud.change.hidden = status === null;
-    if (!status) return;
-    hud.change.querySelector(".cp-due")!.textContent = formatRinggit(status.dueSen);
-    const tray = hud.change.querySelector<HTMLElement>(".cp-tray")!;
-    tray.textContent = formatRinggit(status.onTraySen);
-    tray.dataset.state = status.onTraySen === status.dueSen ? "exact" : status.onTraySen > status.dueSen ? "over" : "short";
-    const hint = hud.change.querySelector<HTMLElement>(".cp-hint")!;
-    hint.hidden = status.hint === null;
-    hint.textContent = status.hint ? `Hint: ${status.hint}` : "";
-  };
-  const renderClock = (): void => {
-    hud.clock.textContent = `Hari ${day} · ${formatClock(clockMinutes)}`;
-  };
-  renderMoney();
+  const renderClock = (): void => hud.setClock(day, formatClock(clockMinutes));
   renderClock();
   const persist = (): void => {
+    if (dev) return; // a dev session never overwrites the real save
     try {
       saveGame({ version: 2, moneySen, day });
     } catch {
@@ -138,12 +127,25 @@ function boot(): void {
   const shellColliders = buildStoreShell(scene);
   const player = new FpsController(shellColliders, renderer.domElement);
   player.setSensitivity(settings.sensitivity);
+  if (dev?.pose) {
+    player.teleport(dev.pose.x, dev.pose.z);
+    player.setOrientation(dev.pose.yawDeg * DEG, dev.pose.pitchDeg * DEG);
+  }
   camera.position.set(player.position().x, eyeHeightM(), player.position().z);
 
   const tillStation = new TillStation();
-  // While the till is open the player is frozen and the mouse is free for
-  // the scanner, bags, the customer's payment and the drawer.
-  let playerFrozen = false;
+  // Soft till station: while a sale is open the player still looks and walks
+  // freely. The till answers clicks only while they stand in the till zone;
+  // walk off and the customer simply waits.
+  let serving = false;
+  let atTill = false;
+  // Feet easing to the till spot as a sale starts (1 = done). Only the
+  // position moves; the view direction is never taken over.
+  let easeT = 1;
+  let easeFromX = 0;
+  let easeFromZ = 0;
+  let easeToX = 0;
+  let easeToZ = 0;
   let paused = true; // start screen
   let awaitingResume = false;
   let summaryOpen = false;
@@ -201,6 +203,21 @@ function boot(): void {
       if (tooltipTitleEl) tooltipTitleEl.textContent = resolved.title;
       if (tooltipPriceEl) tooltipPriceEl.textContent = resolved.price;
       lastTooltipId = productId;
+    }
+    setTooltipVisible(true);
+  };
+
+  /** At the till: what a click would do, in the same pill. */
+  const showHint = (hint: { title: string; detail: string } | null): void => {
+    if (!hint) {
+      hideTooltip();
+      return;
+    }
+    const key = `hint:${hint.title}|${hint.detail}`;
+    if (key !== lastTooltipId) {
+      if (tooltipTitleEl) tooltipTitleEl.textContent = hint.title;
+      if (tooltipPriceEl) tooltipPriceEl.textContent = hint.detail;
+      lastTooltipId = key;
     }
     setTooltipVisible(true);
   };
@@ -322,14 +339,16 @@ function boot(): void {
   };
 
   const updateHover = (): void => {
-    if (playerFrozen || paused) {
-      hideHover();
+    if ((serving && atTill) || paused) {
+      unliftHovered();
       // At the till, aim the scanner and highlight from the crosshair every frame.
-      if (playerFrozen && !paused && machine && cameraMode === "till" && document.pointerLockElement === renderer.domElement) {
+      if (serving && atTill && !paused && machine && document.pointerLockElement === renderer.domElement) {
         clickRaycaster.setFromCamera(raycastCenter, camera);
         setCrosshairActive(machine.hover(clickRaycaster) === "pointer");
+        showHint(machine.hoverHint());
       } else {
         setCrosshairActive(false);
+        hideTooltip();
       }
       return;
     }
@@ -349,95 +368,25 @@ function boot(): void {
   };
 
   // -------------------------------------------------------------------------
-  // Camera: first-person, or a glide to/from the cashier's view at the till.
+  // Camera: always the player's own eyes. Hold right-click to zoom.
   // -------------------------------------------------------------------------
-  type CameraMode = "player" | "toTill" | "till" | "toPlayer";
-  let cameraMode: CameraMode = "player";
-  let glideT = 0;
-  const glideFromPos = new THREE.Vector3();
-  const glideFromQuat = new THREE.Quaternion();
-  const glideToPos = new THREE.Vector3();
-  const tillPos = new THREE.Vector3();
-  const tillQuat = new THREE.Quaternion();
-  const drawerPos = new THREE.Vector3();
-  const drawerQuat = new THREE.Quaternion();
-  const playerQuat = new THREE.Quaternion();
-  const playerEuler = new THREE.Euler(0, 0, 0, "YXZ");
-  // A Camera (not a plain Object3D): its lookAt aims −Z, like the render camera.
-  const lookHelper = new THREE.Camera();
-  const tillEuler = new THREE.Euler(0, 0, 0, "YXZ");
-
   const updateCamera = (dt: number): void => {
-    const fovTarget = zoomed && cameraMode === "till" ? ZOOM_FOV : BASE_FOV;
+    const fovTarget = zoomed ? ZOOM_FOV : BASE_FOV;
     if (Math.abs(camera.fov - fovTarget) > 0.01) {
       camera.fov += (fovTarget - camera.fov) * Math.min(1, dt * 6);
       camera.updateProjectionMatrix();
     }
     // Slower look while zoomed, so aiming stays steady.
     player.setSensitivity(settings.sensitivity * (camera.fov / BASE_FOV));
-    if (cameraMode === "player") {
-      camera.position.set(player.position().x, eyeHeightM(), player.position().z);
-      camera.rotation.set(player.pitch(), player.yaw(), 0);
-      return;
-    }
-    if (cameraMode === "till") {
-      // Fixed position at counter, free mouse look rotation.
-      camera.position.copy(tillPos);
-      camera.rotation.set(player.pitch(), player.yaw(), 0);
-      return;
-    }
-    glideT = Math.min(1, glideT + dt / CAMERA_GLIDE_S);
-    const e = glideT * glideT * (3 - 2 * glideT);
-    if (cameraMode === "toTill") {
-      camera.position.lerpVectors(glideFromPos, tillPos, e);
-      camera.quaternion.slerpQuaternions(glideFromQuat, tillQuat, e);
-      if (glideT >= 1) {
-        // Sync FpsController orientation to the till pose so mouse look starts from here.
-        tillEuler.setFromQuaternion(tillQuat, "YXZ");
-        player.setOrientation(tillEuler.y, tillEuler.x);
-        player.setLookLimits({ centerYaw: tillEuler.y, ...TILL_LOOK });
-        cameraMode = "till";
-      }
-    } else {
-      glideToPos.set(player.position().x, eyeHeightM(), player.position().z);
-      playerEuler.set(player.pitch(), player.yaw(), 0, "YXZ");
-      playerQuat.setFromEuler(playerEuler);
-      camera.position.lerpVectors(glideFromPos, glideToPos, e);
-      camera.quaternion.slerpQuaternions(glideFromQuat, playerQuat, e);
-      if (glideT >= 1) cameraMode = "player";
-    }
-  };
-
-  const glideToTill = (): void => {
-    if (!machine) return;
-    const pose = machine.cameraPose("counter");
-    tillPos.copy(pose.position);
-    lookHelper.position.copy(pose.position);
-    lookHelper.lookAt(pose.target);
-    tillQuat.copy(lookHelper.quaternion);
-    const drawer = machine.cameraPose("drawer");
-    drawerPos.copy(drawer.position);
-    lookHelper.position.copy(drawer.position);
-    lookHelper.lookAt(drawer.target);
-    drawerQuat.copy(lookHelper.quaternion);
-    glideFromPos.copy(camera.position);
-    glideFromQuat.copy(camera.quaternion);
-    glideT = 0;
-    cameraMode = "toTill";
-  };
-
-  const glideToPlayer = (): void => {
-    glideFromPos.copy(camera.position);
-    glideFromQuat.copy(camera.quaternion);
-    glideT = 0;
-    cameraMode = "toPlayer";
+    camera.position.set(player.position().x, eyeHeightM(), player.position().z);
+    camera.rotation.set(player.pitch(), player.yaw(), 0);
   };
 
   // -------------------------------------------------------------------------
   // Till open / close
   // -------------------------------------------------------------------------
   const openTill = (): void => {
-    if (!machine || !customers || playerFrozen) return;
+    if (!machine || !customers || serving) return;
     const avatar = customers.getTillCustomer();
     if (!avatar || !customers.beginService()) return;
     primeAudio();
@@ -451,13 +400,16 @@ function boot(): void {
       tillAvatar = null;
       return;
     }
-    playerFrozen = true;
+    serving = true;
     awaitingResume = false;
-    player.releaseKeys();
-    // Keep pointer lock so mouse look works at the till.
     hideHover();
-    hud.prompt.hidden = true;
-    glideToTill();
+    // Ease the feet to a spot with a comfortable view of the belt and drawer.
+    const spot = machine.standSpot();
+    easeFromX = player.position().x;
+    easeFromZ = player.position().z;
+    easeToX = spot.x;
+    easeToZ = spot.z;
+    easeT = 0;
   };
 
   const onSaleComplete = (result: SaleResult): void => {
@@ -471,16 +423,13 @@ function boot(): void {
         roundingSen: s.roundingSen,
         changeFirstTry: s.changeDueSen > 0 ? s.changeAttempts === 1 && s.returnedSen === 0 : null,
       });
-      renderMoney();
+      machine?.setDaySales(stats.salesSen);
       persist();
     }
     customers?.completeService(result.paid);
     tillAvatar = null;
-    playerFrozen = false;
-    zoomed = false;
+    serving = false;
     machine?.hover(null);
-    player.setLookLimits(null);
-    glideToPlayer();
     // A voided sale leaves the mouse free, and browsers usually refuse a
     // pointer-lock request outside a user gesture, so ask for one click.
     awaitingResume = document.pointerLockElement !== renderer.domElement;
@@ -491,13 +440,14 @@ function boot(): void {
   // -------------------------------------------------------------------------
   window.addEventListener("keydown", (event) => {
     if (summaryOpen) return;
-    if (playerFrozen) {
-      if (machine?.handleKey(event.code)) event.preventDefault();
+    // Esc closes the void prompt.
+    if (machine?.handleKey(event.code)) {
+      event.preventDefault();
       return;
     }
-    if (paused) return;
-    // E is the only key outside the till: serve, or close up once everyone's gone.
-    if (event.code === "KeyE" && tillStation.isPlayerInside(player.position())) {
+    if (paused || serving) return;
+    // E at the till: serve, or close up once everyone's gone.
+    if (event.code === "KeyE" && atTill) {
       if (customers?.getTillCustomer()) openTill();
       else if (dayOver && customers?.storeEmpty()) openSummary();
       event.preventDefault();
@@ -512,30 +462,30 @@ function boot(): void {
       // Pointer lock unavailable.
     }
   };
-  // Capture phase on the canvas: while the till is open this listener takes
+  // Capture phase on the canvas: while serving at the till this listener takes
   // the click (scanner, belt, bags, payment, drawer, tray) and stops it reaching the
   // FpsController, whose click handler would re-lock the pointer. Stopping
   // propagation here used to swallow the till's own handler too.
   renderer.domElement.addEventListener(
     "click",
     (event) => {
-      if (!playerFrozen) return;
+      if (!serving || !atTill) return;
       event.stopImmediatePropagation();
       // Mouse free at the till: this click only locks it again, it never acts.
       if (document.pointerLockElement !== renderer.domElement) {
         if (!paused && !machine?.isVoidPromptOpen()) requestLock();
         return;
       }
-      if (!machine || cameraMode !== "till") return;
+      if (!machine) return;
       clickRaycaster.setFromCamera(raycastCenter, camera);
       machine.click(clickRaycaster);
     },
     true,
   );
-  // Hold right-click at the till to zoom in.
+  // Hold right-click to zoom in.
   renderer.domElement.addEventListener("contextmenu", (event) => event.preventDefault());
   renderer.domElement.addEventListener("mousedown", (event) => {
-    if (event.button === 2 && cameraMode === "till" && !paused) zoomed = true;
+    if (event.button === 2 && !paused) zoomed = true;
   });
   window.addEventListener("mouseup", (event) => {
     if (event.button === 2) zoomed = false;
@@ -566,8 +516,9 @@ function boot(): void {
       resumePlay();
     }
   };
-  menu.setDay(day);
-  menu.show(day === 1 && moneySen === 0 ? "Selamat datang!" : `Hari ${day}`);
+  menu.setDay(day, moneySen);
+  if (dev) resumePlay();
+  else menu.show(day === 1 && moneySen === 0 ? "Selamat datang!" : `Hari ${day}`);
 
   document.addEventListener("pointerlockchange", () => {
     updateCrosshairVisibility();
@@ -593,7 +544,7 @@ function boot(): void {
     summaryOpen = true;
     paused = true;
     if (document.pointerLockElement) document.exitPointerLock();
-    hud.banner.hidden = true;
+    hud.setBannerVisible(false);
     const drawer = machine.drawerCount();
     summary.render(day, stats, {
       floatSen: FLOAT_SEN,
@@ -610,14 +561,30 @@ function boot(): void {
     stats = emptyStats();
     dayOver = false;
     machine?.resetDay();
+    machine?.setDaySales(0);
     customers?.reset();
     persist();
     renderClock();
     summary.root.hidden = true;
     summaryOpen = false;
-    menu.setDay(day);
+    menu.setDay(day, moneySen);
     menu.show(`Hari ${day}`);
   };
+
+  // -------------------------------------------------------------------------
+  // Game events → audio, HUD and the till flow
+  // -------------------------------------------------------------------------
+  events.on("customerArrived", playDoorChime);
+  events.on("packPlaced", playPlip);
+  events.on("packLaunched", () => tillAvatar?.gesture("reach", null, 0.55));
+  events.on("toast", (text) => hud.toast(text));
+  events.on("saleEnded", onSaleComplete);
+  // The dialog's buttons need a free cursor; either answer locks it again
+  // (the button click is the user gesture pointer lock needs).
+  events.on("voidPrompt", (open) => {
+    if (open) document.exitPointerLock();
+    else requestLock();
+  });
 
   // -------------------------------------------------------------------------
   // Assets → store, belt, POS, customers
@@ -631,9 +598,7 @@ function boot(): void {
         console.error("[main] buildStore failed — props not shown.", error);
       }
       try {
-        checkoutFlow = new CheckoutFlow(scene, bundle);
-        checkoutFlow.onItemPlaced = playPlip;
-        checkoutFlow.onItemLaunched = () => tillAvatar?.gesture("reach", null, 0.55);
+        checkoutFlow = new CheckoutFlow(scene, bundle, events);
       } catch (error) {
         checkoutFlow = null;
         console.error("[main] Checkout flow setup failed — belt disabled.", error);
@@ -646,15 +611,8 @@ function boot(): void {
           position: new THREE.Vector3(standX, 0, standZ),
           checkout: checkoutFlow,
           changeHint: () => settings.changeHint,
-          toast: (text) => hud.toast(text),
+          events,
         });
-        machine.onComplete = onSaleComplete;
-        // The dialog's buttons need a free cursor; either answer locks it again
-        // (the button click is the user gesture pointer lock needs).
-        machine.onVoidPrompt = (open) => {
-          if (open) document.exitPointerLock();
-          else requestLock();
-        };
         colliders = [...colliders, ...machine.colliders()];
       } catch (error) {
         machine = null;
@@ -662,45 +620,33 @@ function boot(): void {
       }
       player.setColliders(colliders);
       try {
-        customers = new Customers3D(scene, camera);
-        customers.onArrive = playDoorChime;
+        customers = new Customers3D(scene, camera, events);
       } catch (error) {
         console.error("[main] Customer setup failed — no customers will come.", error);
       }
       collectHoverCandidates();
       hideLoading(loading);
+      if (dev) advance(dev.fastForwardS);
     })
     .catch(() => hideLoading(loading));
 
   // -------------------------------------------------------------------------
   // Frame loop
   // -------------------------------------------------------------------------
-  // Dev-only handle for automated play-testing (stripped from production).
-  if (import.meta.env.DEV) {
-    (window as unknown as { __sim: unknown }).__sim = {
-      player,
-      renderer,
-      scene,
-      camera,
-      customers: () => customers,
-      machine: () => machine,
-      setClock: (minutes: number) => {
-        clockMinutes = minutes;
-      },
-    };
-  }
-
-  const timer = new THREE.Timer();
   let lastClockLabel = "";
-  const animate = (timestamp?: number): void => {
-    requestAnimationFrame(animate);
-    timer.update(timestamp);
-    const dt = Math.min(timer.getDelta(), MAX_FRAME_DELTA_S);
+  /** One frame of everything except drawing: sim, HUD, camera, hover. */
+  const step = (dt: number): void => {
     // The pause menu and summary stop the world, at the till too.
     const simRunning = !paused;
 
     if (simRunning) {
-      if (!playerFrozen && cameraMode === "player") player.update(dt);
+      if (easeT < 1) {
+        easeT = Math.min(1, easeT + dt / STATION_EASE_S);
+        const e = smoothstep(easeT);
+        player.teleport(easeFromX + (easeToX - easeFromX) * e, easeFromZ + (easeToZ - easeFromZ) * e);
+      } else if (!machine?.isVoidPromptOpen()) {
+        player.update(dt);
+      }
       clockMinutes = advanceClock(clockMinutes, dt, settings.shiftMinutes * 60);
       if (!dayOver && isAfterClosing(clockMinutes)) {
         dayOver = true;
@@ -718,29 +664,66 @@ function boot(): void {
       machine?.setClockLabel(label);
     }
 
-    // Context prompt at the till.
-    if (!playerFrozen && !paused && tillStation.isPlayerInside(player.position())) {
-      const ready = customers?.getTillCustomer();
-      hud.prompt.hidden = false;
-      hud.prompt.textContent = ready
-        ? `E — Serve ${ready.customer.name}`
-        : dayOver && customers?.storeEmpty()
-          ? "E — Close up and count the drawer"
-          : "Waiting for the next customer…";
-    } else {
-      hud.prompt.hidden = true;
-    }
-    hud.banner.hidden = !(dayOver && customers?.storeEmpty() && !summaryOpen && !playerFrozen);
-    hud.legend.hidden = !playerFrozen || paused;
-    const relock = playerFrozen && !paused && document.pointerLockElement !== renderer.domElement && !machine?.isVoidPromptOpen();
-    hud.resume.hidden = !(relock || awaitingResume);
-    const resumeText = relock ? "Click to resume serving" : "Click to resume walking";
-    if (hud.resume.textContent !== resumeText) hud.resume.textContent = resumeText;
-    renderChangePanel(cameraMode === "till" ? (machine?.changeStatus() ?? null) : null);
+    // Walking out of the till zone mid-sale puts the scanner back; the customer waits.
+    const inZone = tillStation.isPlayerInside(player.position());
+    if (serving && atTill && !inZone) machine?.stepAway();
+    atTill = inZone;
+
+    // Context prompt: what E does at the till. (Away from it, the task chip
+    // says who is waiting.)
+    const ready = !paused && !serving && atTill ? customers?.getTillCustomer() : null;
+    if (ready) hud.setPrompt(`Serve ${ready.customer.name}`, "E");
+    else if (!paused && !serving && atTill && dayOver && customers?.storeEmpty()) hud.setPrompt("Close up and count the drawer", "E");
+    else hud.setPrompt(null);
+    const servingHere = serving && atTill && !paused;
+    hud.setQueue(atTill || paused ? 0 : (customers?.waitingCount() ?? 0));
+    hud.setBannerVisible(Boolean(dayOver && customers?.storeEmpty() && !summaryOpen && !serving));
+    hud.setLegendVisible(servingHere);
+    const relock = servingHere && document.pointerLockElement !== renderer.domElement && !machine?.isVoidPromptOpen();
+    hud.setResume(relock ? "Click to resume serving" : awaitingResume ? "Click to resume walking" : null);
+    hud.setChange(serving && atTill ? (machine?.changeStatus() ?? null) : null);
 
     syncHoverCandidates();
     updateCamera(dt);
     updateHover();
+  };
+
+  const SIM_STEP_S = 1 / 60;
+  /** Run the game forward `seconds` in fixed steps without drawing (dev tools). */
+  const advance = (seconds: number): void => {
+    for (let t = 0; t < seconds; t += SIM_STEP_S) step(SIM_STEP_S);
+  };
+
+  // Dev-only handle for automated play-testing (stripped from production).
+  if (import.meta.env.DEV) {
+    (window as unknown as { __sim: unknown }).__sim = {
+      player,
+      renderer,
+      scene,
+      camera,
+      customers: () => customers,
+      machine: () => machine,
+      setClock: (minutes: number) => {
+        clockMinutes = minutes;
+      },
+      advance,
+      /** Stand one shopper of every look in a row at (x, z), facing +Z, to review them. */
+      lineup: (x = -9, z = 5) => {
+        LOOKS.forEach((_, i) => {
+          const rig = buildRig(i);
+          rig.root.position.set(x + i * 0.62, 0, z);
+          scene.add(rig.root);
+        });
+      },
+      state: () => ({ day, clockMinutes, moneySen, paused, serving, atTill, easing: easeT < 1, dayOver }),
+    };
+  }
+
+  const timer = new THREE.Timer();
+  const animate = (timestamp?: number): void => {
+    requestAnimationFrame(animate);
+    timer.update(timestamp);
+    step(Math.min(timer.getDelta(), MAX_FRAME_DELTA_S));
     renderer.render(scene, camera);
   };
   animate();
@@ -752,292 +735,4 @@ function loadSavedGame(): { moneySen: number; day: number } | null {
   } catch {
     return null;
   }
-}
-
-// ---------------------------------------------------------------------------
-// HUD: takings, clock, toasts, prompts, till key legend, closing banner
-// ---------------------------------------------------------------------------
-interface Hud {
-  money: HTMLElement;
-  clock: HTMLElement;
-  prompt: HTMLElement;
-  legend: HTMLElement;
-  resume: HTMLElement;
-  banner: HTMLElement;
-  change: HTMLElement;
-  toast: (text: string) => void;
-}
-
-function buildHud(): Hud {
-  const money = document.getElementById("money-hud") ?? document.body.appendChild(document.createElement("div"));
-  const clock = document.createElement("div");
-  clock.id = "clock-hud";
-  document.body.appendChild(clock);
-
-  const prompt = document.createElement("div");
-  prompt.id = "interact-prompt";
-  prompt.hidden = true;
-  document.body.appendChild(prompt);
-
-  const resume = document.getElementById("lock-hint") ?? document.body.appendChild(document.createElement("div"));
-  resume.textContent = "Click to resume walking";
-  resume.hidden = true;
-
-  const legend = document.createElement("div");
-  legend.id = "till-legend";
-  legend.hidden = true;
-  legend.innerHTML = `
-    <div class="legend-title">At the till</div>
-    <div>Pick up the scanner, click the item at the scan line</div>
-    <div>Click the bag stack to add a bag, a bag to take it back</div>
-    <div>Click what the customer holds out to take payment</div>
-    <div>Change: click the drawer, then the tray</div>
-    <div class="legend-foot">Click: use · Right-click (hold): zoom · <kbd>Esc</kbd>: pause · VOID key on the screen: void the sale</div>`;
-  document.body.appendChild(legend);
-
-  const banner = document.createElement("div");
-  banner.id = "close-banner";
-  banner.hidden = true;
-  banner.innerHTML = `<b>Kedai tutup!</b> Everyone's served — press <kbd>E</kbd> at the till to close up and count the drawer.`;
-  document.body.appendChild(banner);
-
-  const toastRoot = document.createElement("div");
-  toastRoot.id = "toasts";
-  document.body.appendChild(toastRoot);
-  const toast = (text: string): void => {
-    const el = document.createElement("div");
-    el.className = "toast";
-    el.textContent = text;
-    toastRoot.appendChild(el);
-    window.setTimeout(() => el.classList.add("toast-out"), 3800);
-    window.setTimeout(() => el.remove(), 4300);
-  };
-  // Large read-out while counting change — the till screen is small from the drawer view.
-  const change = document.createElement("div");
-  change.id = "change-panel";
-  change.hidden = true;
-  change.innerHTML = `<div class="cp-row"><span>Change / Baki</span><b class="cp-due"></b></div>
-    <div class="cp-row"><span>On tray</span><b class="cp-tray"></b></div>
-    <div class="cp-hint"></div>`;
-  document.body.appendChild(change);
-  return { money, clock, prompt, legend, resume, banner, change, toast };
-}
-
-// ---------------------------------------------------------------------------
-// Start / pause menu
-// ---------------------------------------------------------------------------
-interface Menu {
-  root: HTMLDivElement;
-  onPlay: (() => void) | null;
-  show(title: string): void;
-  setDay(day: number): void;
-}
-
-function buildMenu(initial: Settings, onChange: (s: Settings) => void): Menu {
-  const root = document.createElement("div");
-  root.id = "menu";
-  root.innerHTML = `
-    <div class="menu-card">
-      <div class="menu-store">${STORE_NAME}</div>
-      <div class="menu-title">Selamat datang!</div>
-      <div class="menu-sub"></div>
-      <button class="menu-play" type="button">Mula kerja — Start shift</button>
-      <div class="menu-grid">
-        <div class="menu-controls">
-          <div class="menu-h">Controls</div>
-          <div><kbd>WASD</kbd> walk · mouse to look</div>
-          <div><kbd>E</kbd> serve the customer at the till</div>
-          <div>Aim at a shelf item to see its price</div>
-          <div><kbd>Esc</kbd> pause</div>
-        </div>
-        <div class="menu-settings">
-          <div class="menu-h">Settings</div>
-          <label>Mouse sensitivity <input data-k="sensitivity" type="range" min="0.3" max="2" step="0.05"></label>
-          <label>Volume <input data-k="volume" type="range" min="0" max="1" step="0.05"></label>
-          <label class="menu-check"><input data-k="changeHint" type="checkbox"> Show suggested change</label>
-          <label>Shift length
-            <select data-k="shiftMinutes">
-              <option value="8">8 min (busy)</option>
-              <option value="12">12 min</option>
-              <option value="20">20 min (relaxed)</option>
-            </select>
-          </label>
-        </div>
-      </div>
-    </div>`;
-  document.body.appendChild(root);
-  const title = root.querySelector<HTMLDivElement>(".menu-title")!;
-  const sub = root.querySelector<HTMLDivElement>(".menu-sub")!;
-  const play = root.querySelector<HTMLButtonElement>(".menu-play")!;
-  const sens = root.querySelector<HTMLInputElement>('[data-k="sensitivity"]')!;
-  const vol = root.querySelector<HTMLInputElement>('[data-k="volume"]')!;
-  const hint = root.querySelector<HTMLInputElement>('[data-k="changeHint"]')!;
-  const shift = root.querySelector<HTMLSelectElement>('[data-k="shiftMinutes"]')!;
-  sens.value = String(initial.sensitivity);
-  vol.value = String(initial.volume);
-  hint.checked = initial.changeHint;
-  shift.value = String(initial.shiftMinutes);
-  const emit = (): void => {
-    onChange({
-      sensitivity: Number(sens.value),
-      volume: Number(vol.value),
-      changeHint: hint.checked,
-      shiftMinutes: Number(shift.value) as Settings["shiftMinutes"],
-    });
-  };
-  for (const el of [sens, vol, hint, shift]) el.addEventListener("input", emit);
-  const menu: Menu = {
-    root,
-    onPlay: null,
-    show(text: string) {
-      title.textContent = text;
-      play.textContent = text === "Paused" ? "Sambung — Resume" : "Mula kerja — Start shift";
-      root.hidden = false;
-    },
-    setDay(day: number) {
-      sub.textContent = `Hari ${day} · You're on the till today, 9:00 AM – 10:00 PM.`;
-    },
-  };
-  play.addEventListener("click", () => menu.onPlay?.());
-  return menu;
-}
-
-// ---------------------------------------------------------------------------
-// End-of-shift summary
-// ---------------------------------------------------------------------------
-interface DrawerCount {
-  floatSen: number;
-  topUpsSen: number;
-  cashSalesSen: number;
-  expectedSen: number;
-  countedSen: number;
-}
-
-interface Summary {
-  root: HTMLDivElement;
-  onNextDay: (() => void) | null;
-  render(day: number, s: ShiftStats, d: DrawerCount): void;
-}
-
-function buildSummary(): Summary {
-  const root = document.createElement("div");
-  root.id = "summary";
-  root.hidden = true;
-  document.body.appendChild(root);
-  const api: Summary = {
-    root,
-    onNextDay: null,
-    render(day, s, d) {
-      const rm = formatRinggit;
-      const balanced = d.countedSen === d.expectedSen;
-      const accuracy = s.changeGiven === 0 ? "—" : `${s.changeFirstTry} / ${s.changeGiven}`;
-      root.innerHTML = `
-        <div class="summary-card">
-          <div class="menu-store">${STORE_NAME}</div>
-          <div class="menu-title">Hari ${day} selesai!</div>
-          <div class="summary-grid">
-            <div class="summary-col">
-              <div class="menu-h">Shift</div>
-              <div class="srow"><span>Customers served</span><b>${s.customers}</b></div>
-              <div class="srow"><span>Total sales</span><b>${rm(s.salesSen)}</b></div>
-              <div class="srow"><span>Cash</span><b>${s.byMethod.cash.count} · ${rm(s.byMethod.cash.sen)}</b></div>
-              <div class="srow"><span>DuitNow QR</span><b>${s.byMethod.qr.count} · ${rm(s.byMethod.qr.sen)}</b></div>
-              <div class="srow"><span>Card</span><b>${s.byMethod.card.count} · ${rm(s.byMethod.card.sen)}</b></div>
-              <div class="srow"><span>Plastic bags sold</span><b>${s.bagsSold} · ${rm(s.bagsSold * 20)}</b></div>
-              <div class="srow"><span>Rounding (net)</span><b>${s.roundingSen >= 0 ? "+" : "−"}${rm(Math.abs(s.roundingSen))}</b></div>
-              <div class="srow"><span>Change right first time</span><b>${accuracy}</b></div>
-            </div>
-            <div class="summary-col">
-              <div class="menu-h">Drawer count</div>
-              <div class="srow"><span>Opening float</span><b>${rm(d.floatSen)}</b></div>
-              <div class="srow"><span>Supervisor top-ups</span><b>${rm(d.topUpsSen)}</b></div>
-              <div class="srow"><span>Cash sales</span><b>${rm(d.cashSalesSen)}</b></div>
-              <div class="srow total"><span>Expected</span><b>${rm(d.expectedSen)}</b></div>
-              <div class="srow total"><span>Counted</span><b>${rm(d.countedSen)}</b></div>
-              <div class="balanced ${balanced ? "ok" : "off"}">${balanced ? "✓ Drawer balanced — cun!" : `Off by ${rm(Math.abs(d.countedSen - d.expectedSen))}`}</div>
-            </div>
-          </div>
-          <button class="menu-play" type="button">Buka kedai — Hari ${day + 1}</button>
-        </div>`;
-      root.querySelector<HTMLButtonElement>(".menu-play")!.addEventListener("click", () => api.onNextDay?.());
-    },
-  };
-  return api;
-}
-
-// ---------------------------------------------------------------------------
-// Loading overlay (#loading): warm cream card, store name, status line and
-// progress bar. Hidden until showLoading() runs and removed after the fade.
-// ---------------------------------------------------------------------------
-interface LoadingOverlay {
-  root: HTMLDivElement;
-  status: HTMLDivElement;
-  fill: HTMLDivElement;
-}
-
-function createLoadingOverlay(): LoadingOverlay {
-  const style = document.createElement("style");
-  style.textContent = `
-    #loading {
-      position: fixed; inset: 0; z-index: 90;
-      display: flex; align-items: center; justify-content: center;
-      background: radial-gradient(ellipse at center, #f9f1de 0%, #efe2c4 100%);
-      font-family: system-ui, "Segoe UI", "Trebuchet MS", sans-serif;
-      opacity: 1; transition: opacity 0.45s ease;
-    }
-    #loading[hidden] { display: none; }
-    #loading.loading-fade { opacity: 0; pointer-events: none; }
-    #loading .loading-card { text-align: center; color: #4a3b28; }
-    #loading .loading-store {
-      font-size: 13px; font-weight: 800; letter-spacing: 0.35em;
-      text-transform: uppercase; color: #a1603a; margin-bottom: 6px;
-    }
-    #loading .loading-title { font-size: 30px; font-weight: 800; letter-spacing: 0.02em; }
-    #loading .loading-status { margin-top: 14px; font-size: 14px; color: #6d5a41; min-height: 1.4em; }
-    #loading .loading-track {
-      margin: 10px auto 0; width: 240px; height: 10px;
-      background: #e2d3b4; border: 1px solid #caa46a; border-radius: 999px; overflow: hidden;
-    }
-    #loading .loading-fill {
-      height: 100%; width: 0%; background: #b45309; border-radius: 999px; transition: width 0.25s ease;
-    }
-  `;
-  document.head.appendChild(style);
-
-  const root = document.createElement("div");
-  root.id = "loading";
-  root.hidden = true;
-  root.setAttribute("role", "status");
-  root.setAttribute("aria-live", "polite");
-  root.innerHTML = `
-    <div class="loading-card">
-      <div class="loading-store">Pasaraya</div>
-      <div class="loading-title">${STORE_NAME}</div>
-      <div class="loading-status">Menyediakan kedai…</div>
-      <div class="loading-track"><div class="loading-fill"></div></div>
-    </div>
-  `;
-  const status = root.querySelector<HTMLDivElement>(".loading-status");
-  const fill = root.querySelector<HTMLDivElement>(".loading-fill");
-  if (!status || !fill) throw new Error("loading overlay markup incomplete");
-  document.body.appendChild(root);
-  return { root, status, fill };
-}
-
-function showLoading(loading: LoadingOverlay): void {
-  loading.root.hidden = false;
-}
-
-function updateLoading(loading: LoadingOverlay, label: string, progress: number): void {
-  loading.status.textContent = label;
-  loading.fill.style.width = `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
-}
-
-function hideLoading(loading: LoadingOverlay): void {
-  loading.root.classList.add("loading-fade");
-  const root = loading.root;
-  window.setTimeout(() => {
-    root.hidden = true;
-    root.classList.remove("loading-fade");
-  }, 500);
 }

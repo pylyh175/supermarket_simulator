@@ -44,6 +44,9 @@ import {
   type BeltGeometry,
 } from "../game/belt";
 import type { Customer } from "../customers/generate";
+import type { GameBus } from "../game/events";
+import { QUEUE_SLOTS } from "../game/storeRoute";
+import { Tweens, easeIn, easeOut, smoothstep } from "../game/tween";
 import type { AssetBundle } from "./assets";
 import { buildBeltProps } from "./checkoutProps";
 import { TILL_X, TILL_Z } from "./storeLayout";
@@ -60,9 +63,6 @@ const CONVEYOR_SINK_M = 0.02;
 const MAT_X_FRACTION = 0.27;
 const MAT_W_M = 0.5;
 const MAT_H_M = 0.025;
-
-/** customers3d.ts's QUEUE_HEAD_Z: the customer stands this far north of the till. */
-const CUSTOMER_STAND_Z = TILL_Z - 0.85;
 
 // Placement animation.
 const FIRST_PLACE_DELAY_S = 0.35;
@@ -89,7 +89,8 @@ const BAG_COUNTER_OVERHANG_M = 0.02;
 const BELT_BAG_GAP_M = 0.03;
 const BAG_EDGE_EPSILON_M = 0.005;
 
-// Tote on the customer's right hip (their right is −x; they face +z).
+// Tote on the till customer's right hip, as an offset from where they stand
+// (their right is −x; they face +z).
 const TOTE_HIP_X = -0.36;
 const TOTE_BASE_Y = 0.68;
 const TOTE_ITEM_LIFT_M = 0.12;
@@ -103,36 +104,8 @@ export interface CheckoutBasketItem {
   priceSen: number;
 }
 
-interface Flight {
-  item: CheckoutBasketItem;
-  mesh: THREE.Group;
-  elapsed: number;
-  yaw: number;
-  zOffset: number;
-  halfWidth: number;
-  end: THREE.Vector3;
-}
-
-interface TipIn {
-  mesh: THREE.Group;
-  elapsed: number;
-  from: THREE.Vector3;
-}
-
 function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function easeOut(u: number): number {
-  return 1 - (1 - u) * (1 - u);
-}
-
-function easeInOut(u: number): number {
-  return u * u * (3 - 2 * u);
-}
-
-function easeIn(u: number): number {
-  return u * u;
 }
 
 /**
@@ -143,6 +116,7 @@ function easeIn(u: number): number {
 export class CheckoutFlow {
   private readonly scene: THREE.Scene;
   private readonly bundle: AssetBundle;
+  private readonly events: GameBus;
   private readonly beltGroup: THREE.Group;
   private readonly bagGroup: THREE.Group;
   private readonly toteGroup: THREE.Group;
@@ -164,17 +138,13 @@ export class CheckoutFlow {
   private beltMeshes: THREE.Group[] = [];
   private beltHalfWidths: number[] = [];
   private beltZOffsets: number[] = [];
-  private flights: Flight[] = [];
-  private tipIns: TipIn[] = [];
+  /** Placement tosses, tote to belt. */
+  private readonly tosses = new Tweens();
+  /** Bag tip-ins, belt to bag. */
+  private readonly tips = new Tweens();
+  /** Packs in the air right now (tossed or tipping in). */
+  private readonly airborne = new Set<THREE.Group>();
   private bagContent: THREE.Group | null = null;
-
-  /**
-   * Fired when a tossed pack lands on the belt. main.ts hooks the placement
-   * "plip" cue here; audio stays out of the 3D module.
-   */
-  onItemPlaced: (() => void) | null = null;
-  /** Fired when the customer reaches into the basket for the next pack. */
-  onItemLaunched: (() => void) | null = null;
 
   private active = false;
   private basket: CheckoutBasketItem[] = [];
@@ -182,14 +152,17 @@ export class CheckoutFlow {
   private placeTimer = 0;
   private bagged = 0;
 
-  /** Reused per-frame position scratch — never allocate inside update(). */
-  private readonly scratch = new THREE.Vector3();
   /** Reused only at spawn (rare), keeps the bbox size read allocation-free. */
   private readonly scratchSize = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, bundle: AssetBundle) {
+  /**
+   * `events` receives packLaunched when the customer reaches for the next
+   * pack and packPlaced when it lands on the belt.
+   */
+  constructor(scene: THREE.Scene, bundle: AssetBundle, events: GameBus) {
     this.scene = scene;
     this.bundle = bundle;
+    this.events = events;
 
     // Measure the counter archetype the same way storeLayout measures its
     // placed clone: same scale, centred on x/z, base at y = 0.
@@ -287,7 +260,8 @@ export class CheckoutFlow {
     );
     const bagTopY = bagBaseY + bagSize.y;
 
-    this.toteGroup.position.set(TOTE_HIP_X, TOTE_BASE_Y, CUSTOMER_STAND_Z);
+    const customerSpot = QUEUE_SLOTS[0];
+    this.toteGroup.position.set(customerSpot.x + TOTE_HIP_X, TOTE_BASE_Y, customerSpot.z);
     this.toteGroup.visible = false;
 
     // Warm scanner line across the belt at the waiting position. It sits on
@@ -314,11 +288,8 @@ export class CheckoutFlow {
     this.bagMouthZ = counterCenterZ;
     this.bagTopY = bagTopY;
     this.bagInsideY = bagTopY - BAG_CONTENT_DEPTH_M;
-    this.toteItemStart = new THREE.Vector3(
-      TOTE_HIP_X,
-      TOTE_BASE_Y + TOTE_ITEM_LIFT_M,
-      CUSTOMER_STAND_Z,
-    );
+    this.toteItemStart = this.toteGroup.position.clone();
+    this.toteItemStart.y += TOTE_ITEM_LIFT_M;
     this.geometry = geometry;
   }
 
@@ -341,11 +312,11 @@ export class CheckoutFlow {
   update(dt: number): void {
     if (!this.active) return;
     this.belt = advance(this.belt, dt, this.geometry);
-    this.updateFlights(dt);
+    this.tosses.update(dt);
     this.updatePlacement(dt);
     this.syncBeltMeshes();
     this.collectBagged();
-    this.updateTipIns(dt);
+    this.tips.update(dt);
   }
 
   /**
@@ -368,14 +339,14 @@ export class CheckoutFlow {
 
   /** Clear the belt, arcs and tip-ins, hide the tote. The bag stays. */
   abandon(): void {
-    for (const flight of this.flights) this.scene.remove(flight.mesh);
-    this.flights = [];
+    for (const mesh of this.airborne) this.scene.remove(mesh);
+    this.airborne.clear();
+    this.tosses.clear();
+    this.tips.clear();
     for (const mesh of this.beltMeshes) this.scene.remove(mesh);
     this.beltMeshes = [];
     this.beltHalfWidths = [];
     this.beltZOffsets = [];
-    for (const tip of this.tipIns) this.scene.remove(tip.mesh);
-    this.tipIns = [];
     this.belt = createBelt();
     this.basket = [];
     this.nextPlaceIndex = 0;
@@ -432,7 +403,7 @@ export class CheckoutFlow {
 
     const index = this.nextPlaceIndex;
     this.startFlight(this.basket[index], index);
-    this.onItemLaunched?.();
+    this.events.emit("packLaunched");
     this.nextPlaceIndex += 1;
     this.placeTimer = PLACE_INTERVAL_S;
   }
@@ -448,54 +419,37 @@ export class CheckoutFlow {
       this.beltCenterZ + zOffset,
     );
 
-    mesh.position.copy(this.toteItemStart);
+    const start = this.toteItemStart;
+    mesh.position.copy(start);
     mesh.rotation.set(0, yaw, 0);
-
-    this.flights.push({
-      item: { id: item.id, name: item.name, priceSen: item.priceSen },
-      mesh,
-      elapsed: 0,
-      yaw,
-      zOffset,
-      halfWidth,
-      end,
-    });
-  }
-
-  private updateFlights(dt: number): void {
-    for (let i = 0; i < this.flights.length; i += 1) {
-      const flight = this.flights[i];
-      flight.elapsed += dt;
-      const t = Math.min(1, flight.elapsed / ARC_DURATION_S);
-      const inv = 1 - t;
-
-      this.scratch.set(
-        this.toteItemStart.x * inv + flight.end.x * t,
-        this.toteItemStart.y * inv +
-          flight.end.y * t +
-          4 * ARC_APEX_M * t * inv,
-        this.toteItemStart.z * inv + flight.end.z * t,
-      );
-      flight.mesh.position.copy(this.scratch);
-      flight.mesh.rotation.set(
-        0,
-        flight.yaw + ARC_YAW_WOBBLE_RAD * Math.sin(Math.PI * t),
-        -ARC_LEAN_RAD * Math.sin(Math.PI * t),
-      );
-
-      if (t < 1) continue;
-
-      // Land: hand the mesh to the pure belt state.
-      this.flights.splice(i, 1);
-      i -= 1;
-      flight.mesh.position.copy(flight.end);
-      flight.mesh.rotation.set(0, flight.yaw, 0);
-      this.belt = placeNext(this.belt, flight.item);
-      this.beltMeshes.push(flight.mesh);
-      this.beltHalfWidths.push(flight.halfWidth);
-      this.beltZOffsets.push(flight.zOffset);
-      this.onItemPlaced?.();
-    }
+    this.airborne.add(mesh);
+    this.tosses.run(
+      ARC_DURATION_S,
+      (t) => {
+        const inv = 1 - t;
+        mesh.position.set(
+          start.x * inv + end.x * t,
+          start.y * inv + end.y * t + 4 * ARC_APEX_M * t * inv,
+          start.z * inv + end.z * t,
+        );
+        mesh.rotation.set(
+          0,
+          yaw + ARC_YAW_WOBBLE_RAD * Math.sin(Math.PI * t),
+          -ARC_LEAN_RAD * Math.sin(Math.PI * t),
+        );
+      },
+      () => {
+        // Land: hand the mesh to the pure belt state.
+        this.airborne.delete(mesh);
+        mesh.position.copy(end);
+        mesh.rotation.set(0, yaw, 0);
+        this.belt = placeNext(this.belt, { id: item.id, name: item.name, priceSen: item.priceSen });
+        this.beltMeshes.push(mesh);
+        this.beltHalfWidths.push(halfWidth);
+        this.beltZOffsets.push(zOffset);
+        this.events.emit("packPlaced");
+      },
+    );
   }
 
   private spawnItemMesh(id: string): THREE.Group {
@@ -570,11 +524,16 @@ export class CheckoutFlow {
 
       const mesh = this.beltMeshes[0];
       if (mesh) {
-        this.tipIns.push({
-          mesh,
-          elapsed: 0,
-          from: mesh.position.clone(),
-        });
+        const from = mesh.position.clone();
+        this.airborne.add(mesh);
+        this.tips.run(
+          TIP_DURATION_S,
+          (t) => this.applyTipPosition(mesh, from, t),
+          () => {
+            this.airborne.delete(mesh);
+            this.retainBagContent(mesh);
+          },
+        );
       }
       this.belt = { ...this.belt, items: this.belt.items.slice(1) };
       this.beltMeshes.shift();
@@ -603,49 +562,23 @@ export class CheckoutFlow {
   // Bag tip-in
   // -------------------------------------------------------------------------
 
-  private updateTipIns(dt: number): void {
-    for (let i = 0; i < this.tipIns.length; i += 1) {
-      const tip = this.tipIns[i];
-      tip.elapsed += dt;
-      const t = Math.min(1, tip.elapsed / TIP_DURATION_S);
-      this.applyTipPosition(tip, t);
-      if (t < 1) continue;
-
-      this.tipIns.splice(i, 1);
-      i -= 1;
-      this.retainBagContent(tip.mesh);
-    }
-  }
-
   /** Three-phase tween: lift clear of the rim, carry over the mouth, drop in. */
-  private applyTipPosition(tip: TipIn, t: number): void {
+  private applyTipPosition(mesh: THREE.Group, from: THREE.Vector3, t: number): void {
     const liftY = this.bagTopY + BAG_MOUTH_CLEARANCE_M;
 
     if (t < TIP_LIFT_END) {
       const u = t / TIP_LIFT_END;
-      tip.mesh.position.set(
-        tip.from.x,
-        tip.from.y + (liftY - tip.from.y) * easeOut(u),
-        tip.from.z,
-      );
+      mesh.position.set(from.x, from.y + (liftY - from.y) * easeOut(u), from.z);
     } else if (t < TIP_CARRY_END) {
       const u = (t - TIP_LIFT_END) / (TIP_CARRY_END - TIP_LIFT_END);
-      const e = easeInOut(u);
-      tip.mesh.position.set(
-        tip.from.x + (this.bagMouthX - tip.from.x) * e,
-        liftY,
-        tip.from.z + (this.bagMouthZ - tip.from.z) * e,
-      );
+      const e = smoothstep(u);
+      mesh.position.set(from.x + (this.bagMouthX - from.x) * e, liftY, from.z + (this.bagMouthZ - from.z) * e);
     } else {
       const u = (t - TIP_CARRY_END) / (1 - TIP_CARRY_END);
-      tip.mesh.position.set(
-        this.bagMouthX,
-        liftY + (this.bagInsideY - liftY) * easeIn(u),
-        this.bagMouthZ,
-      );
+      mesh.position.set(this.bagMouthX, liftY + (this.bagInsideY - liftY) * easeIn(u), this.bagMouthZ);
     }
 
-    tip.mesh.rotation.set(0, 0, 0.12 * Math.sin(Math.PI * t));
+    mesh.rotation.set(0, 0, 0.12 * Math.sin(Math.PI * t));
   }
 
   /**

@@ -9,6 +9,8 @@ import * as THREE from "three";
 import { CheckoutFlow } from "../src/three/checkoutFlow";
 import type { AssetBundle } from "../src/three/assets";
 import type { Customer } from "../src/customers/generate";
+import { Emitter, type GameEvents } from "../src/game/events";
+import { QUEUE_SLOTS } from "../src/game/storeRoute";
 
 function makeBundle(): AssetBundle {
   const counter = new THREE.Group();
@@ -42,26 +44,33 @@ function makeBundle(): AssetBundle {
 
 function makeCustomer(): Customer {
   return {
+    id: 1,
     name: "Test",
+    look: 0,
     basket: [
       { id: "p1", name: "Item 1", priceSen: 250 },
       { id: "p2", name: "Item 2", priceSen: 400 },
     ],
     basketTotalSen: 650,
-    tenderNoteSen: 1000,
+    bagsWanted: 0,
+    payment: "card",
+    tender: [],
+    tenderSen: 0,
+    amountDueSen: 650,
   };
 }
 
 describe("CheckoutFlow runtime", () => {
   it("places, scans and bags a two-item basket on the short glTF belt", () => {
     const scene = new THREE.Scene();
-    const flow = new CheckoutFlow(scene, makeBundle());
+    const events = new Emitter<GameEvents>();
+    const flow = new CheckoutFlow(scene, makeBundle(), events);
 
+    let launched = 0;
     let placed = 0;
     let scanned = 0;
-    flow.onItemPlaced = () => {
-      placed += 1;
-    };
+    events.on("packLaunched", () => (launched += 1));
+    events.on("packPlaced", () => (placed += 1));
 
     flow.begin(makeCustomer());
     expect(flow.isActive()).toBe(true);
@@ -75,6 +84,7 @@ describe("CheckoutFlow runtime", () => {
       }
     }
 
+    expect(launched).toBe(2);
     expect(placed).toBe(2);
     expect(scanned).toBe(2);
     expect(flow.canScan()).toBe(false);
@@ -83,14 +93,27 @@ describe("CheckoutFlow runtime", () => {
 
   it("abandon clears the belt and stops the flow", () => {
     const scene = new THREE.Scene();
-    const flow = new CheckoutFlow(scene, makeBundle());
+    const flow = new CheckoutFlow(scene, makeBundle(), new Emitter<GameEvents>());
+    const propCount = scene.children.length;
     flow.begin(makeCustomer());
+    // 30 frames: the first pack is still in the air.
     for (let frame = 0; frame < 30; frame += 1) flow.update(1 / 60);
+    expect(scene.children.length).toBe(propCount + 1);
 
     flow.abandon();
 
     expect(flow.isActive()).toBe(false);
     expect(flow.canScan()).toBe(false);
     expect(flow.baggedCount()).toBe(0);
+    expect(scene.children.length).toBe(propCount);
+  });
+
+  it("hangs the tote on the till customer's hip, so packs are tossed from there", () => {
+    const scene = new THREE.Scene();
+    new CheckoutFlow(scene, makeBundle(), new Emitter<GameEvents>());
+    const tote = scene.getObjectByName("tote")!;
+    const customer = QUEUE_SLOTS[0];
+    expect(Math.abs(tote.position.x - customer.x)).toBeLessThan(0.5);
+    expect(tote.position.z).toBe(customer.z);
   });
 });

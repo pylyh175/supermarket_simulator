@@ -12,7 +12,6 @@
 import * as THREE from "three";
 import { moveVector, eyeHeightM, type MoveKeys } from "./movement";
 import { circleAabbResolve, clampToBounds, type Aabb } from "./colliders";
-import { limitYaw, softLimit, type LookLimits } from "./lookLimits";
 import { SPAWN, STORE_DEPTH_M, STORE_WIDTH_M } from "../game/storeGeometry";
 
 // Comfortable cozy walking pace (brief: ~2.5–3 m/s). Diagonal is already
@@ -48,7 +47,6 @@ export class FpsController {
   private sensitivity = 1;
   private yawRad = 0;   // 0 = facing -Z
   private pitchRad = 0; // 0 = level
-  private lookLimits: LookLimits | null = null;
 
   private readonly keys: MoveKeys = { forward: false, back: false, left: false, right: false };
   private readonly pos = new THREE.Vector3(SPAWN_X, eyeHeightM(), SPAWN_Z);
@@ -77,20 +75,15 @@ export class FpsController {
     this.sensitivity = multiplier;
   }
 
-  /** Release any held movement keys (e.g. when the till takes over input). */
-  releaseKeys(): void {
-    this.onBlur();
-  }
-
   /** Set the absolute camera orientation (yaw, pitch in radians). */
   setOrientation(yaw: number, pitch: number): void {
     this.yawRad = yaw;
     this.pitchRad = Math.max(-PITCH_LIMIT_RAD, Math.min(PITCH_LIMIT_RAD, pitch));
   }
 
-  /** Hold mouse look within soft limits (the till), or null for free look. */
-  setLookLimits(limits: LookLimits | null): void {
-    this.lookLimits = limits;
+  /** Put the player at (x, z) without a collision check (dev tools). */
+  teleport(x: number, z: number): void {
+    this.pos.set(x, eyeHeightM(), z);
   }
 
   /** Replace the active collider list (e.g. walls → walls + store props). */
@@ -142,12 +135,6 @@ export class FpsController {
     if (document.pointerLockElement !== this.canvas) return;
     const dYaw = -e.movementX * MOUSE_SENSITIVITY_RAD_PER_PX * this.sensitivity;
     const dPitch = -e.movementY * MOUSE_SENSITIVITY_RAD_PER_PX * this.sensitivity;
-    const limits = this.lookLimits;
-    if (limits) {
-      this.yawRad = limitYaw(this.yawRad, dYaw, limits);
-      this.pitchRad = softLimit(this.pitchRad, dPitch, limits.pitchMin, limits.pitchMax);
-      return;
-    }
     this.yawRad += dYaw;
     this.pitchRad = Math.max(-PITCH_LIMIT_RAD, Math.min(PITCH_LIMIT_RAD, this.pitchRad + dPitch));
   };
